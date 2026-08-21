@@ -1,0 +1,120 @@
+import { describe, expect, test } from "bun:test";
+import extension from "../../src/index";
+import { CapabilityRegistry, probeStaticCapabilities } from "../../src/runtime/capabilities";
+
+describe("capability inspection", () => {
+  test("separates constructor, prototype, and runtime surfaces without invoking them", () => {
+    let invocations = 0;
+    const untouched = () => {
+      invocations += 1;
+    };
+    const report = probeStaticCapabilities({
+      sessionManagerConstructor: { listAll: untouched, open: untouched },
+      sessionManagerPrototype: { persistCopy: untouched, dropSession: untouched },
+      createForeignSessionStore: undefined,
+      credentialPinHash: undefined,
+    });
+
+    expect(report.sessions.available).toBe(false);
+    expect(report.accounts.available).toBe(false);
+    if (report.sessions.available) {
+      throw new Error("Expected sessions to be unavailable");
+    }
+    expect(report.sessions.reason).toContain("createForeignSessionStore");
+    expect(invocations).toBe(0);
+  });
+
+  test("accepts complete static shapes without invoking capability methods", () => {
+    let invocations = 0;
+    const untouched = () => {
+      invocations += 1;
+    };
+
+    const report = probeStaticCapabilities({
+      sessionManagerConstructor: { listAll: untouched, open: untouched },
+      sessionManagerPrototype: { persistCopy: untouched, dropSession: untouched },
+      createForeignSessionStore: untouched,
+      credentialPinHash: untouched,
+    });
+
+    expect(report.sessions).toEqual({ available: true });
+    expect(report.accounts).toEqual({ available: true });
+    expect(invocations).toBe(0);
+  });
+
+  test("inspects runtime action shapes without invoking them", () => {
+    let invocations = 0;
+    const untouched = () => {
+      invocations += 1;
+    };
+    const registry = new CapabilityRegistry();
+    registry.recordStatic({
+      sessions: { available: true },
+      accounts: { available: true },
+    });
+
+    registry.inspectRuntime(
+      {},
+      {
+        switchSession: untouched,
+        shutdown: untouched,
+        modelRegistry: { getApiKeyAndHeaders: untouched },
+      },
+    );
+
+    expect(registry.require("sessions")).toEqual({ available: true });
+    expect(registry.require("accounts")).toEqual({ available: true });
+    expect(invocations).toBe(0);
+  });
+
+  test("records exact reasons for missing runtime function shapes", () => {
+    const registry = new CapabilityRegistry();
+    registry.recordStatic({
+      sessions: { available: true },
+      accounts: { available: true },
+    });
+
+    registry.inspectRuntime({}, {});
+
+    expect(registry.require("sessions")).toEqual({
+      available: false,
+      reason: "Missing runtime capability methods: switchSession, shutdown",
+    });
+    expect(registry.require("accounts")).toEqual({
+      available: false,
+      reason: "Missing runtime capability method: modelRegistry.getApiKeyAndHeaders",
+    });
+  });
+
+  test("starts Orca unavailable until a read-only probe succeeds", () => {
+    const registry = new CapabilityRegistry();
+
+    expect(registry.snapshot().orca.available).toBe(false);
+    registry.recordOrcaProbe({ ok: true });
+    expect(registry.snapshot().orca.available).toBe(true);
+  });
+
+  test("loads the extension by inspecting exported shapes without invoking them", async () => {
+    let invocations = 0;
+    const untouched = () => {
+      invocations += 1;
+    };
+    class SessionManagerShape {
+      static listAll = untouched;
+      static open = untouched;
+      persistCopy = untouched;
+      dropSession = untouched;
+    }
+    const api = {
+      pi: {
+        SessionManager: SessionManagerShape,
+        createForeignSessionStore: untouched,
+        credentialPinHash: untouched,
+      },
+    } as unknown as Parameters<typeof extension>[0];
+
+    await extension(api);
+
+    expect(invocations).toBe(0);
+  });
+});

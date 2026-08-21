@@ -1,0 +1,25 @@
+{
+  "name": "@sundonghwan/omp-workspace",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "peerDependencies": {
+    "@oh-my-pi/pi-coding-agent": ">=17.4.0 <18",
+    "@oh-my-pi/pi-tui": ">=17.4.0 <18"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^2.2.0",
+    "@oh-my-pi/pi-coding-agent": "17.4.0",
+    "@oh-my-pi/pi-tui": "17.4.0",
+    "@types/bun": "latest",
+    "typescript": "^5.9.0"
+  },
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "check": "bun run typecheck && bun test"
+  },
+  "omp": {
+    "extensions": ["./src/index.ts"]
+  }
+}
