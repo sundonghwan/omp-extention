@@ -165,7 +165,7 @@ export function registerInputLeaseLifecycle(
   pi.on("input", async (event, ctx) => {
     if (
       event.source !== "interactive" ||
-      /^\/resume(?:\s+[\s\S]+)?$/.test(event.text.trim())
+      /^\/resume(?:[\s:]|$)/.test(event.text.trim())
     ) {
       return;
     }

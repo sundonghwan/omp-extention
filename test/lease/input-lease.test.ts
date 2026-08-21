@@ -266,7 +266,12 @@ test("live-owner resume controls remain unhandled while prompts are blocked", as
       .get("session_start")
       ?.({ type: "session_start" } as never, secondContext);
 
-    for (const text of ["  /resume  ", "  /resume target-session  "]) {
+    for (const text of [
+      "  /resume  ",
+      "  /resume target-session  ",
+      "  /resume:target-session  ",
+      "  /resume:  ",
+    ]) {
       expect(
         await secondCapture.handlers.get("input")?.(
           { type: "input", source: "interactive", text } as never,
@@ -274,12 +279,14 @@ test("live-owner resume controls remain unhandled while prompts are blocked", as
         ),
       ).toBeUndefined();
     }
-    expect(
-      await secondCapture.handlers.get("input")?.(
-        { type: "input", source: "interactive", text: "normal prompt" } as never,
-        secondContext,
-      ),
-    ).toEqual({ handled: true });
+    for (const text of ["normal prompt", "/resumex"]) {
+      expect(
+        await secondCapture.handlers.get("input")?.(
+          { type: "input", source: "interactive", text } as never,
+          secondContext,
+        ),
+      ).toEqual({ handled: true });
+    }
   } finally {
     await secondCapture.handlers
       .get("session_shutdown")
