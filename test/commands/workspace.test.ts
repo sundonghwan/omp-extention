@@ -147,6 +147,53 @@ describe("workspace commands", () => {
     expect(handoffs).toEqual([adopted]);
   });
 
+  test("rejects unresolved adopted O and S actions before any handoff handler", async () => {
+    const unresolved = { ...row({
+      adoption: {
+        state: "adopted",
+        ompSessionId: "session-1",
+        sourceFormat: "codex",
+      },
+    }) };
+    Reflect.deleteProperty(unresolved, "sessionPath");
+    const handlers: string[] = [];
+    const notifications: string[] = [];
+    const openWorkspace = createOpenWorkspace({} as ExtensionAPI, {
+      capabilities: sessionsRegistry(),
+      catalog: { scan: async () => ({ sessions: [unresolved], warnings: [] }) },
+      orca: { switchTerminal: async () => undefined },
+      sessionHandlers: {
+        orca: async () => {
+          handlers.push("orca");
+        },
+        standalone: async () => {
+          handlers.push("standalone");
+        },
+      },
+    });
+
+    await openWorkspace({
+      ctx: context(
+        { type: "session", action: { type: "orca", session: unresolved } },
+        notifications,
+      ),
+      initialTab: "sessions",
+    });
+    await openWorkspace({
+      ctx: context(
+        { type: "session", action: { type: "standalone", session: unresolved } },
+        notifications,
+      ),
+      initialTab: "sessions",
+    });
+
+    expect(handlers).toEqual([]);
+    expect(notifications).toEqual([
+      "OMP source unavailable: selected session path is unverified",
+      "OMP source unavailable: selected session path is unverified",
+    ]);
+  });
+
   test("never guesses an Orca action for an unsupported row without a unique handle", async () => {
     const unsupported = row({
       key: "orca-runtime:worktree:pane",

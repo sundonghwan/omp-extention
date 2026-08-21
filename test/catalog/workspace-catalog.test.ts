@@ -282,6 +282,7 @@ describe("WorkspaceCatalogService", () => {
       ompSessionId: "omp-adopted",
       sourceFormat: "codex",
     });
+    expect(result.sessions[0]?.sessionPath).toBeUndefined();
   });
 
   test("removes guessed terminal actions when an exact identity has multiple live Orca rows", async () => {

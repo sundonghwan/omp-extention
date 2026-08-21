@@ -3,7 +3,10 @@ import type {
   ExtensionCommandContext,
 } from "@oh-my-pi/pi-coding-agent";
 import type { CatalogScan } from "../catalog/workspace-catalog";
-import type { WorkspaceSession } from "../catalog/types";
+import {
+  OMP_HANDOFF_UNAVAILABLE_REASON,
+  type WorkspaceSession,
+} from "../catalog/types";
 import type { OrcaClient } from "../orca/client";
 import type { CapabilityRegistry } from "../runtime/capabilities";
 import {
@@ -39,6 +42,10 @@ function liveTerminalHandle(session: WorkspaceSession): string | undefined {
   return session.orca?.live === true && handle ? handle : undefined;
 }
 
+function hasVerifiedSessionPath(session: WorkspaceSession): boolean {
+  return session.sessionPath !== undefined && session.sessionPath.trim().length > 0;
+}
+
 async function dispatchSessionAction(
   action: Extract<WorkspaceOverlayAction, { readonly type: "session" }>["action"],
   ctx: ExtensionCommandContext,
@@ -66,6 +73,10 @@ async function dispatchSessionAction(
     return;
   }
   if (action.type === "standalone") {
+    if (!hasVerifiedSessionPath(session)) {
+      ctx.ui.notify(OMP_HANDOFF_UNAVAILABLE_REASON, "warning");
+      return;
+    }
     const handler = dependencies.sessionHandlers?.standalone;
     if (handler === undefined) {
       ctx.ui.notify("Standalone session action is unavailable", "error");
@@ -85,6 +96,10 @@ async function dispatchSessionAction(
     return;
   }
   if (session.adoption.state === "native" || session.adoption.state === "adopted") {
+    if (!hasVerifiedSessionPath(session)) {
+      ctx.ui.notify(OMP_HANDOFF_UNAVAILABLE_REASON, "warning");
+      return;
+    }
     const handler = dependencies.sessionHandlers?.orca;
     if (handler === undefined) {
       ctx.ui.notify("Orca session action is unavailable", "error");

@@ -6,6 +6,9 @@ export type UnsupportedCode =
   | "format_unsupported"
   | "orca_terminal_unavailable";
 
+export const OMP_HANDOFF_UNAVAILABLE_REASON =
+  "OMP source unavailable: selected session path is unverified";
+
 export type WorkspaceLifecycle =
   | "working"
   | "idle"

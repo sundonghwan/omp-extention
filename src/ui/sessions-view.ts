@@ -5,7 +5,10 @@ import {
   truncateToWidth,
 } from "@oh-my-pi/pi-tui";
 import { rankWorkspaceSessions } from "../catalog/search";
-import type { WorkspaceSession } from "../catalog/types";
+import {
+  OMP_HANDOFF_UNAVAILABLE_REASON,
+  type WorkspaceSession,
+} from "../catalog/types";
 
 const DEFAULT_TERMINAL_ROWS = 24;
 const FIXED_RENDER_ROWS = 5;
@@ -52,16 +55,31 @@ function relativeActivity(updatedAt: number | undefined, now: number): string {
   return plural(Math.floor(elapsedHours / 24), "day");
 }
 
+function isOmpHandoffTarget(session: WorkspaceSession): boolean {
+  return session.adoption.state === "native" || session.adoption.state === "adopted";
+}
+
+function hasVerifiedSessionPath(session: WorkspaceSession): boolean {
+  return session.sessionPath !== undefined && session.sessionPath.trim().length > 0;
+}
+
 function adoptionLabel(session: WorkspaceSession): string {
+  const unavailable =
+    isOmpHandoffTarget(session) && !hasVerifiedSessionPath(session)
+      ? ` · ${OMP_HANDOFF_UNAVAILABLE_REASON}`
+      : "";
   switch (session.adoption.state) {
     case "native":
-      return "native";
+      return `native${unavailable}`;
     case "importable":
       return "importable";
-    case "adopted":
-      return session.adoption.sourceFormat === undefined
-        ? "adopted"
-        : `adopted from ${singleLine(session.adoption.sourceFormat)}`;
+    case "adopted": {
+      const provenance =
+        session.adoption.sourceFormat === undefined
+          ? "adopted"
+          : `adopted from ${singleLine(session.adoption.sourceFormat)}`;
+      return `${provenance}${unavailable}`;
+    }
     case "unsupported":
       return `unsupported [${session.adoption.code}]: ${singleLine(session.adoption.reason)}`;
     case "broken":
@@ -78,10 +96,18 @@ function hasUniqueLiveHandle(session: WorkspaceSession): boolean {
 }
 
 function canHandoffOmp(session: WorkspaceSession): boolean {
-  return session.adoption.state === "native" || session.adoption.state === "adopted";
+  return isOmpHandoffTarget(session) && hasVerifiedSessionPath(session);
 }
 
 function actionHelp(session: WorkspaceSession | undefined): string {
+  if (
+    session !== undefined &&
+    isOmpHandoffTarget(session) &&
+    !hasVerifiedSessionPath(session)
+  ) {
+    const orcaAction = hasUniqueLiveHandle(session) ? "O Orca" : "O unavailable (OMP source)";
+    return `[Enter unavailable · A adopt · ${orcaAction} · S unavailable (OMP source) · Esc cancel]`;
+  }
   if (
     session?.adoption.state === "unsupported" &&
     !hasUniqueLiveHandle(session)

@@ -17,6 +17,7 @@ function session(
     ownerAgent: "omp",
     nativeSessionId: key,
     ompSessionId: key,
+    sessionPath: `/omp/${key}.jsonl`,
     ...(updatedAt === undefined ? {} : { updatedAt }),
     title,
     cwd,
@@ -24,6 +25,12 @@ function session(
     adoption: { state: "native" },
   };
 }
+function withoutSessionPath(session: WorkspaceSession): WorkspaceSession {
+  const copy = { ...session };
+  Reflect.deleteProperty(copy, "sessionPath");
+  return copy;
+}
+
 
 const runtime = session("runtime", "Runtime", "/work/korail", NOW - 5 * 60_000);
 const signals = session("signals", "Signals", "/work/signals", undefined);
@@ -84,6 +91,28 @@ describe("SessionsView", () => {
       { type: "orca", session: adopted },
       { type: "standalone", session: adopted },
     ]);
+  });
+
+  test("unresolved adopted rows show OMP source unavailability and emit no handoff actions", () => {
+    const actions: SessionsAction[] = [];
+    const unresolved = withoutSessionPath({
+      ...runtime,
+      key: "adopted-unresolved",
+      adoption: {
+        state: "adopted",
+        ompSessionId: "adopted-unresolved",
+        sourceFormat: "codex",
+      },
+    });
+    const view = new SessionsView([unresolved], action => actions.push(action));
+
+    view.handleInput("O");
+    view.handleInput("S");
+
+    expect(actions).toEqual([]);
+    expect(view.render(160).join("\n")).toContain(
+      "OMP source unavailable: selected session path is unverified",
+    );
   });
 
   test("handoff keys ignore unsupported external rows", () => {
