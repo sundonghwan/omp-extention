@@ -2,10 +2,16 @@ import type {
   ExtensionAPI,
   ExtensionCommandContext,
 } from "@oh-my-pi/pi-coding-agent";
+import type { AdoptionOutcome } from "../adoption/transaction";
+import {
+  resolveStateDir,
+  type StateDirResolution,
+} from "../adoption/state-dir";
 import type { WorkspaceSession } from "../catalog/types";
 import type { CapabilityRegistry } from "../runtime/capabilities";
 import { OmpSessionSource } from "../sources/omp-session-source";
 import { type SessionsAction, SessionsView } from "../ui/sessions-view";
+import type { OrcaClient } from "../orca/client";
 
 export interface SessionListSource {
   list(): Promise<WorkspaceSession[]>;
@@ -20,6 +26,110 @@ export interface SessionsCommandHandlers {
     session: WorkspaceSession,
     ctx: ExtensionCommandContext,
   ) => Promise<void> | void;
+}
+
+export interface SessionsAdoptionService {
+  adopt(session: WorkspaceSession, stateDir: string): Promise<AdoptionOutcome>;
+}
+
+export interface SessionsAdoptHandlerDependencies {
+  readonly service: SessionsAdoptionService;
+  readonly orca?: Pick<OrcaClient, "closeTerminal" | "listTerminals">;
+  readonly resolveStateDirectory?: (
+    ctx: ExtensionCommandContext,
+  ) => Promise<StateDirResolution>;
+}
+
+export function createSessionsAdoptHandler(
+  dependencies: SessionsAdoptHandlerDependencies,
+): NonNullable<SessionsCommandHandlers["adopt"]> {
+  return async (session, ctx) => {
+    if (session.lifecycle === "working") {
+      ctx.ui.notify("Working foreign sessions cannot be adopted", "error");
+      return;
+    }
+    if (
+      session.adoption.state !== "importable" ||
+      session.nativeSessionId === undefined ||
+      session.sessionPath === undefined
+    ) {
+      ctx.ui.notify("Selected session is not a validated foreign source", "error");
+      return;
+    }
+
+    const resolveDirectory =
+      dependencies.resolveStateDirectory ??
+      (async (commandContext: ExtensionCommandContext) =>
+        resolveStateDir({
+          env: {
+            ...(process.env.OMP_WORKSPACE_STATE_DIR === undefined
+              ? {}
+              : { OMP_WORKSPACE_STATE_DIR: process.env.OMP_WORKSPACE_STATE_DIR }),
+            ...(process.env.PI_CODING_AGENT_DIR === undefined
+              ? {}
+              : { PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR }),
+          },
+          sessionDir: commandContext.sessionManager.getSessionDir(),
+        }));
+    const stateDirectory = await resolveDirectory(ctx);
+    if (!stateDirectory.available) {
+      ctx.ui.notify(stateDirectory.reason, "error");
+      return;
+    }
+
+    const confirmed = await ctx.ui.confirm(
+      "Adopt foreign session",
+      [
+        `Source: ${session.sessionFormat} / ${session.nativeSessionId}`,
+        `Path: ${session.sessionPath}`,
+        `Title: ${session.title}`,
+        `CWD: ${session.cwd}`,
+        "",
+        "The imported OMP copy becomes the resumable source of truth. The foreign source remains read-only.",
+      ].join("\n"),
+    );
+    if (!confirmed) return;
+
+    if (session.orca?.live === true) {
+      if (session.lifecycle !== "idle" || session.orca.terminalHandle === undefined) {
+        ctx.ui.notify("The linked foreign terminal is not safely idle", "error");
+        return;
+      }
+      if (dependencies.orca === undefined) {
+        ctx.ui.notify("Orca terminal close is unavailable", "error");
+        return;
+      }
+      const closeConfirmed = await ctx.ui.confirm(
+        "Close linked terminal",
+        `Close idle Orca terminal ${session.orca.terminalHandle} before adoption?`,
+      );
+      if (!closeConfirmed) return;
+
+      await dependencies.orca.closeTerminal(session.orca.terminalHandle);
+      const refreshed = await dependencies.orca.listTerminals();
+      if (
+        refreshed.terminals.some(
+          terminal => terminal.handle === session.orca?.terminalHandle,
+        )
+      ) {
+        ctx.ui.notify("Linked Orca terminal is still present; adoption was not started", "error");
+        return;
+      }
+    }
+
+    try {
+      const adopted = await dependencies.service.adopt(session, stateDirectory.path);
+      await ctx.waitForIdle();
+      const switched = await ctx.switchSession(adopted.ompSessionPath);
+      if (!switched.cancelled) {
+        ctx.ui.notify(`Adopted ${session.title}`, "info");
+      }
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Foreign session adoption failed";
+      ctx.ui.notify(message, "error");
+    }
+  };
 }
 
 export function registerSessionsCommand(

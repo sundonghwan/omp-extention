@@ -6,7 +6,10 @@ import type {
 } from "@oh-my-pi/pi-coding-agent";
 import extension from "../../src/index";
 import type { WorkspaceSession } from "../../src/catalog/types";
-import { registerSessionsCommand } from "../../src/commands/sessions";
+import {
+  createSessionsAdoptHandler,
+  registerSessionsCommand,
+} from "../../src/commands/sessions";
 import { CapabilityRegistry } from "../../src/runtime/capabilities";
 import type { SessionsAction } from "../../src/ui/sessions-view";
 
@@ -252,5 +255,140 @@ describe("/sessions command", () => {
     await extension(api);
 
     expect(registered).toContain("sessions");
+  });
+  test("the adoption handler confirms identity, closes a linked idle terminal, adopts, and switches exact path", async () => {
+    const events: string[] = [];
+    const notifications: Array<{ message: string; type: string | undefined }> = [];
+    const confirmations: Array<{ title: string; message: string }> = [];
+    let terminalPresent = true;
+    const foreign: WorkspaceSession = {
+      key: "foreign:codex-1",
+      catalogSource: "foreign-store",
+      sessionFormat: "codex",
+      ownerAgent: "codex",
+      nativeSessionId: "codex-1",
+      sessionPath: "/foreign/codex-1.jsonl",
+      title: "Foreign session",
+      cwd: "/work/korail",
+      updatedAt: 1_000,
+      lifecycle: "idle",
+      adoption: { state: "importable", adapterId: "codex" },
+      orca: {
+        worktreeId: "worktree-1",
+        worktreePath: "/work/korail",
+        terminalHandle: "term-1",
+        live: true,
+      },
+    };
+    const handler = createSessionsAdoptHandler({
+      service: {
+        adopt: async (session, stateDir) => {
+          events.push(`adopt:${session.nativeSessionId}:${stateDir}`);
+          return {
+            ompSessionId: "omp-adopted",
+            ompSessionPath: "/omp/omp-adopted.jsonl",
+            recovered: false,
+          };
+        },
+      },
+      orca: {
+        closeTerminal: async handle => {
+          events.push(`close:${handle}`);
+          terminalPresent = false;
+        },
+        listTerminals: async () => {
+          events.push("terminals");
+          return {
+            terminals: terminalPresent
+              ? [
+                  {
+                    handle: "term-1",
+                    worktreeId: "worktree-1",
+                    worktreePath: "/work/korail",
+                    tabId: "tab",
+                    leafId: "leaf",
+                  },
+                ]
+              : [],
+          };
+        },
+      },
+      resolveStateDirectory: async () => ({
+        available: true,
+        path: "/state",
+        source: "OMP_WORKSPACE_STATE_DIR",
+      }),
+    });
+    const ctx = commandContext({ type: "cancel" }, events, notifications) as unknown as {
+      ui: ExtensionCommandContext["ui"];
+      waitForIdle: ExtensionCommandContext["waitForIdle"];
+      switchSession: ExtensionCommandContext["switchSession"];
+    };
+    ctx.ui.confirm = async (title, message) => {
+      confirmations.push({ title, message });
+      return true;
+    };
+
+    await handler(foreign, ctx as unknown as ExtensionCommandContext);
+
+    expect(confirmations).toHaveLength(2);
+    expect(confirmations[0]?.message).toContain("codex-1");
+    expect(confirmations[0]?.message).toContain("Foreign session");
+    expect(confirmations[0]?.message).toContain("/work/korail");
+    expect(events).toEqual([
+      "close:term-1",
+      "terminals",
+      "adopt:codex-1:/state",
+      "idle",
+      "switch:/omp/omp-adopted.jsonl",
+    ]);
+    expect(notifications).toEqual([
+      { message: "Adopted Foreign session", type: "info" },
+    ]);
+  });
+
+  test("the adoption handler rejects a working source before confirmation", async () => {
+    const events: string[] = [];
+    const notifications: Array<{ message: string; type: string | undefined }> = [];
+    let confirmations = 0;
+    const handler = createSessionsAdoptHandler({
+      service: {
+        adopt: async () => {
+          events.push("adopt");
+          return {
+            ompSessionId: "unused",
+            ompSessionPath: "/unused",
+            recovered: false,
+          };
+        },
+      },
+      resolveStateDirectory: async () => ({
+        available: true,
+        path: "/state",
+        source: "OMP_WORKSPACE_STATE_DIR",
+      }),
+    });
+    const ctx = commandContext({ type: "cancel" }, events, notifications);
+    ctx.ui.confirm = async () => {
+      confirmations += 1;
+      return true;
+    };
+
+    await handler(
+      {
+        ...selected,
+        catalogSource: "foreign-store",
+        sessionFormat: "codex",
+        lifecycle: "working",
+        adoption: { state: "importable", adapterId: "codex" },
+      },
+      ctx,
+    );
+
+    expect(confirmations).toBe(0);
+    expect(events).toEqual([]);
+    expect(notifications).toEqual([
+      { message: "Working foreign sessions cannot be adopted", type: "error" },
+    ]);
   });
 });
