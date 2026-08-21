@@ -113,6 +113,7 @@ function managedInputLeaseTimers(ctx: ExtensionContext): InputLeaseManagedTimers
   };
 }
 
+
 export function registerInputLeaseLifecycle(
   pi: ExtensionAPI,
   options: InputLeaseLifecycleOptions = {},
@@ -122,6 +123,12 @@ export function registerInputLeaseLifecycle(
 
   pi.on("session_start", async (_event, ctx) => {
     await controller?.shutdown();
+    if (ctx.mode !== "tui") {
+      controller = undefined;
+      currentSessionId = undefined;
+      return;
+    }
+
     const stateDir = await resolveStateDir({
       env: options.env ?? inputLeaseEnvironment(),
       sessionDir: ctx.sessionManager.getSessionDir(),
@@ -156,7 +163,12 @@ export function registerInputLeaseLifecycle(
   });
 
   pi.on("input", async (event, ctx) => {
-    if (event.source !== "interactive") return;
+    if (
+      event.source !== "interactive" ||
+      /^\/resume(?:\s+[\s\S]+)?$/.test(event.text.trim())
+    ) {
+      return;
+    }
     return controller?.beforeInput(ctx.sessionManager.getSessionId());
   });
 }

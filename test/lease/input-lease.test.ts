@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type {
   ExtensionAPI,
   ExtensionContext,
+  ExtensionMode,
 } from "@oh-my-pi/pi-coding-agent";
 import { registerInputLeaseLifecycle } from "../../src/index";
 import { FileLease, type FileLeaseOwner } from "../../src/lease/file-lease";
@@ -54,6 +55,15 @@ async function removeTempRoot(root: string): Promise<void> {
   await rmdir(join(root, "locks"));
   await rmdir(root);
 }
+async function removePossiblyUnusedTempRoot(root: string): Promise<void> {
+  try {
+    await rmdir(join(root, "locks"));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  await rmdir(root);
+}
+
 
 async function expectMissing(path: string): Promise<void> {
   await expect(lstat(path)).rejects.toMatchObject({ code: "ENOENT" });
@@ -62,8 +72,10 @@ async function expectMissing(path: string): Promise<void> {
 function makeContext(
   state: { sessionId: string },
   timers: InputLeaseManagedTimers,
+  mode: ExtensionMode = "tui",
 ): ExtensionContext {
   return {
+    mode,
     sessionManager: {
       getSessionId: () => state.sessionId,
       getSessionDir: () => "/unused/session-dir",
@@ -201,6 +213,80 @@ test("heartbeat uses the managed timer and stops on shutdown", async () => {
     await expectMissing(path);
   } finally {
     await controller.shutdown();
+    await removeTempRoot(root);
+  }
+});
+
+test.each(["print", "rpc", "json"] as const)(
+  "%s startup leaves InputLease disabled",
+  async (mode) => {
+    const root = await mkdtemp(join(tmpdir(), `omp-input-lease-${mode}-`));
+    const { handlers, pi } = captureHandlers();
+    const timers = captureTimers();
+    const state = { sessionId: "non-interactive" };
+    const ctx = makeContext(state, timers.timers, mode);
+    registerInputLeaseLifecycle(pi, {
+      env: { OMP_WORKSPACE_STATE_DIR: root },
+    });
+
+    try {
+      await handlers.get("session_start")?.({ type: "session_start" } as never, ctx);
+
+      await expectMissing(join(root, "locks", "session-non-interactive.lock"));
+      expect(timers.scheduled).toHaveLength(0);
+    } finally {
+      await handlers.get("session_shutdown")?.(
+        { type: "session_shutdown" } as never,
+        ctx,
+      );
+      await removePossiblyUnusedTempRoot(root);
+    }
+  },
+);
+
+test("live-owner resume controls remain unhandled while prompts are blocked", async () => {
+  const root = await mkdtemp(join(tmpdir(), "omp-input-lease-resume-bypass-"));
+  const firstCapture = captureHandlers();
+  const secondCapture = captureHandlers();
+  const firstTimers = captureTimers();
+  const secondTimers = captureTimers();
+  const firstState = { sessionId: "shared" };
+  const secondState = { sessionId: "shared" };
+  const firstContext = makeContext(firstState, firstTimers.timers);
+  const secondContext = makeContext(secondState, secondTimers.timers);
+  const options = { env: { OMP_WORKSPACE_STATE_DIR: root } };
+  registerInputLeaseLifecycle(firstCapture.pi, options);
+  registerInputLeaseLifecycle(secondCapture.pi, options);
+
+  try {
+    await firstCapture.handlers
+      .get("session_start")
+      ?.({ type: "session_start" } as never, firstContext);
+    await secondCapture.handlers
+      .get("session_start")
+      ?.({ type: "session_start" } as never, secondContext);
+
+    for (const text of ["  /resume  ", "  /resume target-session  "]) {
+      expect(
+        await secondCapture.handlers.get("input")?.(
+          { type: "input", source: "interactive", text } as never,
+          secondContext,
+        ),
+      ).toBeUndefined();
+    }
+    expect(
+      await secondCapture.handlers.get("input")?.(
+        { type: "input", source: "interactive", text: "normal prompt" } as never,
+        secondContext,
+      ),
+    ).toEqual({ handled: true });
+  } finally {
+    await secondCapture.handlers
+      .get("session_shutdown")
+      ?.({ type: "session_shutdown" } as never, secondContext);
+    await firstCapture.handlers
+      .get("session_shutdown")
+      ?.({ type: "session_shutdown" } as never, firstContext);
     await removeTempRoot(root);
   }
 });
