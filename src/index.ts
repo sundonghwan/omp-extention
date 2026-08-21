@@ -7,6 +7,10 @@ import { AdapterRegistry } from "./adapters/registry";
 import { AdoptionStore } from "./adoption/adoption-store";
 import { adoptSession } from "./adoption/transaction";
 import {
+  registerAccountCommand,
+  registerAccountLifecycle,
+} from "./commands/account";
+import {
   createSessionsAdoptHandler,
   registerSessionsCommand,
 } from "./commands/sessions";
@@ -82,6 +86,8 @@ const extension: ExtensionFactory = (pi) => {
   registerSessionsCommand(pi, capabilityRegistry, undefined, {
     adopt: sessionsAdoptHandler,
   });
+  registerAccountCommand(pi, capabilityRegistry);
+  registerAccountLifecycle(pi, capabilityRegistry);
 };
 
 export default extension;
