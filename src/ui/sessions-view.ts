@@ -59,12 +59,36 @@ function adoptionLabel(session: WorkspaceSession): string {
     case "importable":
       return "importable";
     case "adopted":
-      return "adopted";
+      return session.adoption.sourceFormat === undefined
+        ? "adopted"
+        : `adopted from ${singleLine(session.adoption.sourceFormat)}`;
     case "unsupported":
-      return `unsupported: ${singleLine(session.adoption.reason)}`;
+      return `unsupported [${session.adoption.code}]: ${singleLine(session.adoption.reason)}`;
     case "broken":
       return `broken: ${singleLine(session.adoption.reason)}`;
   }
+}
+
+function hasUniqueLiveHandle(session: WorkspaceSession): boolean {
+  return (
+    session.orca?.live === true &&
+    session.orca.terminalHandle !== undefined &&
+    session.orca.terminalHandle.trim().length > 0
+  );
+}
+
+function canHandoffOmp(session: WorkspaceSession): boolean {
+  return session.adoption.state === "native" || session.adoption.state === "adopted";
+}
+
+function actionHelp(session: WorkspaceSession | undefined): string {
+  if (
+    session?.adoption.state === "unsupported" &&
+    !hasUniqueLiveHandle(session)
+  ) {
+    return `[Enter open · A adopt · O unavailable (${session.adoption.code}) · S standalone · Esc cancel]`;
+  }
+  return "[Enter open · A adopt · O Orca · S standalone · Esc cancel]";
 }
 
 export class SessionsView implements Component {
@@ -176,8 +200,9 @@ export class SessionsView implements Component {
     if (data === "O" || data === "S") {
       const session = this.selectedSession;
       if (
-        session?.adoption.state === "native" ||
-        session?.adoption.state === "adopted"
+        session !== undefined &&
+        ((data === "O" && (hasUniqueLiveHandle(session) || canHandoffOmp(session))) ||
+          (data === "S" && canHandoffOmp(session)))
       ) {
         this.#onAction({
           type: data === "O" ? "orca" : "standalone",
@@ -211,7 +236,7 @@ export class SessionsView implements Component {
       lines.push(truncateToWidth("No sessions found", width));
       lines.push(
         "",
-        truncateToWidth("[Enter open · A adopt · O Orca · S standalone · Esc cancel]", width),
+        truncateToWidth(actionHelp(undefined), width),
       );
       return lines.slice(0, terminalRows);
     }
@@ -238,7 +263,7 @@ export class SessionsView implements Component {
     }
     lines.push(
       "",
-      truncateToWidth("[Enter open · A adopt · O Orca · S standalone · Esc cancel]", width),
+      truncateToWidth(actionHelp(this.selectedSession), width),
     );
     return lines.slice(0, terminalRows);
   }

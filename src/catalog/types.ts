@@ -16,7 +16,11 @@ export type WorkspaceLifecycle =
 export type WorkspaceAdoption =
   | { readonly state: "native" }
   | { readonly state: "importable"; readonly adapterId: string }
-  | { readonly state: "adopted"; readonly ompSessionId: string }
+  | {
+      readonly state: "adopted";
+      readonly ompSessionId: string;
+      readonly sourceFormat?: string;
+    }
   | {
       readonly state: "unsupported";
       readonly code: UnsupportedCode;

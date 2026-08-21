@@ -12,6 +12,7 @@ import type { CapabilityRegistry } from "../runtime/capabilities";
 import { OmpSessionSource } from "../sources/omp-session-source";
 import { type SessionsAction, SessionsView } from "../ui/sessions-view";
 import type { OrcaClient } from "../orca/client";
+import type { OpenWorkspace } from "./workspace";
 
 export interface SessionListSource {
   list(): Promise<WorkspaceSession[]>;
@@ -180,10 +181,30 @@ export function createSessionsAdoptHandler(
 
 export function registerSessionsCommand(
   pi: ExtensionAPI,
+  openWorkspace: OpenWorkspace,
+): void;
+export function registerSessionsCommand(
+  pi: ExtensionAPI,
   capabilities: CapabilityRegistry,
+  source?: SessionListSource,
+  handlers?: SessionsCommandHandlers,
+): void;
+export function registerSessionsCommand(
+  pi: ExtensionAPI,
+  openWorkspaceOrCapabilities: OpenWorkspace | CapabilityRegistry,
   source: SessionListSource = new OmpSessionSource(),
   handlers: SessionsCommandHandlers = {},
 ): void {
+  if (typeof openWorkspaceOrCapabilities === "function") {
+    pi.registerCommand("sessions", {
+      description: "Open the Sessions tab in the workspace",
+      handler: async (_args, ctx) => {
+        await openWorkspaceOrCapabilities({ ctx, initialTab: "sessions" });
+      },
+    });
+    return;
+  }
+  const capabilities = openWorkspaceOrCapabilities;
   pi.registerCommand("sessions", {
     description: "Browse and switch global OMP sessions",
     handler: async (_args, ctx) => {

@@ -371,6 +371,7 @@ describe("/sessions command", () => {
     const api = {
       pi: { SessionManager: SessionManagerShape },
       registerCommand: (name: string) => registered.push(name),
+      on: () => undefined,
     } as unknown as ExtensionAPI;
 
     await extension(api);

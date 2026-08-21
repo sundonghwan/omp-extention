@@ -1,5 +1,6 @@
 import type {
   ExtensionAPI,
+  ExtensionCommandContext,
   ExtensionContext,
   ExtensionFactory,
 } from "@oh-my-pi/pi-coding-agent";
@@ -20,8 +21,15 @@ import {
 } from "./commands/account";
 import {
   createSessionsAdoptHandler,
+  createSessionsOrcaHandoffHandler,
+  createSessionsStandaloneHandoffHandler,
   registerSessionsCommand,
 } from "./commands/sessions";
+import {
+  createOpenWorkspace,
+  registerWorkspaceCommand,
+  type WorkspaceCatalogScanner,
+} from "./commands/workspace";
 import {
   CapabilityRegistry,
   probeStaticCapabilities,
@@ -32,6 +40,17 @@ import {
   InputLeaseController,
   type InputLeaseManagedTimers,
 } from "./lease/input-lease";
+import { WorkspaceCatalogService } from "./catalog/workspace-catalog";
+import type { WorkspaceSession } from "./catalog/types";
+import {
+  prepareOrcaHandoff,
+  type HandoffInputLease,
+  type HandoffPreparationInput,
+  type HandoffSessionManager,
+} from "./orca/handoff";
+import { prepareStandaloneHandoff } from "./orca/standalone-handoff";
+import { OrcaRuntimeSource } from "./sources/orca-runtime-source";
+import { OmpSessionSource } from "./sources/omp-session-source";
 
 export const capabilityRegistry = new CapabilityRegistry();
 export const foreignAdapterRegistry = new AdapterRegistry([
@@ -95,6 +114,7 @@ function staticSurface(pi: ExtensionAPI): StaticCapabilitySurface {
 export interface InputLeaseLifecycleOptions {
   readonly env?: StateDirEnvironment;
 }
+export type InputLeaseLifecycleBinding = HandoffInputLease;
 
 function inputLeaseEnvironment(): StateDirEnvironment {
   const explicit = process.env.OMP_WORKSPACE_STATE_DIR;
@@ -117,7 +137,7 @@ function managedInputLeaseTimers(ctx: ExtensionContext): InputLeaseManagedTimers
 export function registerInputLeaseLifecycle(
   pi: ExtensionAPI,
   options: InputLeaseLifecycleOptions = {},
-): void {
+): InputLeaseLifecycleBinding {
   let controller: InputLeaseController | undefined;
   let currentSessionId: string | undefined;
 
@@ -171,17 +191,94 @@ export function registerInputLeaseLifecycle(
     }
     return controller?.beforeInput(ctx.sessionManager.getSessionId());
   });
+  return {
+    getLeasePath(sessionId) {
+      if (controller === undefined) {
+        throw new Error("Input lease is unavailable for handoff");
+      }
+      return controller.getLeasePath(sessionId);
+    },
+  };
 }
 
+async function workspaceCatalog(ctx: ExtensionCommandContext): Promise<WorkspaceCatalogScanner> {
+  const stateDir = await resolveStateDir({
+    env: inputLeaseEnvironment(),
+    sessionDir: ctx.sessionManager.getSessionDir(),
+  });
+  const service = new WorkspaceCatalogService({
+    ompSource: new OmpSessionSource(),
+    orcaSource: new OrcaRuntimeSource(orcaClient, capabilityRegistry),
+    adapters: foreignAdapterRegistry,
+    ...(stateDir.available ? { adoptionStore: new AdoptionStore(stateDir.path) } : {}),
+  });
+  if (stateDir.available) return service;
+  return {
+    async scan(signal) {
+      const result = await service.scan(signal);
+      return {
+        sessions: result.sessions,
+        warnings: [
+          ...result.warnings,
+          { source: "state", reason: stateDir.reason },
+        ],
+      };
+    },
+  };
+}
+
+async function selectedHandoffInput(
+  session: WorkspaceSession,
+  ctx: ExtensionCommandContext,
+  inputLease: HandoffInputLease,
+): Promise<HandoffPreparationInput> {
+  const selectedId = session.ompSessionId;
+  if (selectedId === undefined || selectedId.trim().length === 0) {
+    throw new Error("Selected row has no exact OMP session ID");
+  }
+  if (ctx.sessionManager.getSessionId() !== selectedId) {
+    const path = session.sessionPath;
+    if (path === undefined || path.trim().length === 0) {
+      throw new Error("Selected row has no exact OMP session path");
+    }
+    const switched = await ctx.switchSession(path);
+    if (switched.cancelled || ctx.sessionManager.getSessionId() !== selectedId) {
+      throw new Error("Selected OMP session could not be activated exactly");
+    }
+  }
+  return {
+    orca: orcaClient,
+    inputLease,
+    sessionManager: ctx.sessionManager as unknown as HandoffSessionManager,
+  };
+}
 
 const extension: ExtensionFactory = (pi) => {
   capabilityRegistry.recordStatic(probeStaticCapabilities(staticSurface(pi)));
-  registerSessionsCommand(pi, capabilityRegistry, undefined, {
-    adopt: sessionsAdoptHandler,
-  });
-  registerAccountCommand(pi, capabilityRegistry);
   registerAccountLifecycle(pi, capabilityRegistry);
-  registerInputLeaseLifecycle(pi);
+  const inputLease = registerInputLeaseLifecycle(pi);
+  const sessionHandlers = {
+    adopt: sessionsAdoptHandler,
+    orca: createSessionsOrcaHandoffHandler({
+      async prepare(session, ctx) {
+        return prepareOrcaHandoff(await selectedHandoffInput(session, ctx, inputLease));
+      },
+    }),
+    standalone: createSessionsStandaloneHandoffHandler({
+      async prepare(session, ctx) {
+        return prepareStandaloneHandoff(await selectedHandoffInput(session, ctx, inputLease));
+      },
+    }),
+  };
+  const openWorkspace = createOpenWorkspace(pi, {
+    capabilities: capabilityRegistry,
+    catalog: workspaceCatalog,
+    orca: orcaClient,
+    sessionHandlers,
+  });
+  registerWorkspaceCommand(pi, openWorkspace);
+  registerSessionsCommand(pi, openWorkspace);
+  registerAccountCommand(pi, openWorkspace);
 };
 
 export default extension;

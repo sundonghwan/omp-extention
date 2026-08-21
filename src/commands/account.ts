@@ -10,7 +10,12 @@ import {
 } from "../accounts/preference-state";
 import { SafeAccountService } from "../accounts/safe-account-service";
 import type { CapabilityRegistry } from "../runtime/capabilities";
-import { type AccountsAction, AccountsView } from "../ui/accounts-view";
+import type { OpenWorkspace } from "./workspace";
+import {
+  type AccountsAction,
+  type AccountsViewModel,
+  AccountsView,
+} from "../ui/accounts-view";
 
 function inspectAccountCapability(
   pi: ExtensionAPI,
@@ -27,62 +32,65 @@ function inspectAccountCapability(
   return capabilities.require("accounts").available;
 }
 
-function notifyCapabilityError(
-  capabilities: CapabilityRegistry,
-  ctx: ExtensionContext,
-): void {
-  const capability = capabilities.require("accounts");
-  if (!capability.available) {
-    ctx.ui.notify(capability.reason, "error");
-  }
+
+export type PreparedWorkspaceAccounts =
+  | {
+      readonly available: true;
+      readonly model: AccountsViewModel;
+      apply(action: Exclude<AccountsAction, { readonly type: "cancel" }>): void;
+    }
+  | {
+      readonly available: false;
+      readonly model: AccountsViewModel;
+      readonly reason: string;
+    };
+
+function unavailableAccounts(reason: string): PreparedWorkspaceAccounts {
+  return {
+    available: false,
+    reason,
+    model: {
+      provider: "Unavailable",
+      origin: reason,
+      selectable: false,
+      accounts: [],
+      preference: undefined,
+    },
+  };
 }
 
-export function registerAccountCommand(
+export function prepareWorkspaceAccounts(
   pi: ExtensionAPI,
   capabilities: CapabilityRegistry,
-): void {
-  pi.registerCommand("account", {
-    description: "Select the OAuth account for this session",
-    handler: async (_args: string, ctx: ExtensionCommandContext) => {
-      if (!capabilities.require("accounts").available) {
-        notifyCapabilityError(capabilities, ctx);
-        return;
-      }
-      if (!inspectAccountCapability(pi, capabilities, ctx)) {
-        notifyCapabilityError(capabilities, ctx);
-        return;
-      }
+  ctx: ExtensionCommandContext,
+): PreparedWorkspaceAccounts {
+  if (!capabilities.require("accounts").available) {
+    const capability = capabilities.require("accounts");
+    return unavailableAccounts(capability.available ? "Accounts unavailable" : capability.reason);
+  }
+  if (!inspectAccountCapability(pi, capabilities, ctx)) {
+    const capability = capabilities.require("accounts");
+    return unavailableAccounts(capability.available ? "Accounts unavailable" : capability.reason);
+  }
 
-      const provider = ctx.model?.provider;
-      if (provider === undefined || provider.trim().length === 0) {
-        ctx.ui.notify("Select a model before choosing an account", "error");
-        return;
-      }
+  const provider = ctx.model?.provider;
+  if (provider === undefined || provider.trim().length === 0) {
+    return unavailableAccounts("Select a model before choosing an account");
+  }
 
-      const sessionId = ctx.sessionManager.getSessionId();
-      const service = new SafeAccountService(ctx.modelRegistry.authStorage);
-      const accountList = service.list(provider, sessionId);
-      const state = new AccountPreferenceState(service);
-      state.load(ctx.sessionManager.getBranch());
-      const preference: AccountPreference = state.get(provider) ?? {
-        provider,
-        mode: "auto",
-      };
-      const action = await ctx.ui.custom<AccountsAction>(
-        (tui, _theme, _keybindings, done) =>
-          new AccountsView(
-            { provider, ...accountList, preference },
-            done,
-            {
-              requestRender: () => tui.requestRender(),
-              getTerminalRows: () => tui.terminal.rows,
-            },
-          ),
-      );
-      if (action.type === "cancel") {
-        return;
-      }
-
+  const sessionId = ctx.sessionManager.getSessionId();
+  const service = new SafeAccountService(ctx.modelRegistry.authStorage);
+  const accountList = service.list(provider, sessionId);
+  const state = new AccountPreferenceState(service);
+  state.load(ctx.sessionManager.getBranch());
+  const preference: AccountPreference = state.get(provider) ?? {
+    provider,
+    mode: "auto",
+  };
+  return {
+    available: true,
+    model: { provider, ...accountList, preference },
+    apply(action) {
       const appendPreference = (next: AccountPreference): void => {
         pi.appendEntry(ACCOUNT_PREFERENCE_ENTRY_TYPE, next);
       };
@@ -94,13 +102,49 @@ export function registerAccountCommand(
         ctx.ui.notify(`Could not change the ${provider} account preference`, "error");
         return;
       }
-
       ctx.ui.notify(
         action.type === "auto"
           ? `${provider} account preference set to Auto`
           : `${provider} preferred account selected`,
         "info",
       );
+    },
+  };
+}
+
+export function registerAccountCommand(
+  pi: ExtensionAPI,
+  openWorkspace: OpenWorkspace,
+): void;
+export function registerAccountCommand(
+  pi: ExtensionAPI,
+  capabilities: CapabilityRegistry,
+): void;
+export function registerAccountCommand(
+  pi: ExtensionAPI,
+  openWorkspaceOrCapabilities: OpenWorkspace | CapabilityRegistry,
+): void {
+  pi.registerCommand("account", {
+    description: "Open the Accounts tab in the workspace",
+    handler: async (_args: string, ctx: ExtensionCommandContext) => {
+      if (typeof openWorkspaceOrCapabilities === "function") {
+        await openWorkspaceOrCapabilities({ ctx, initialTab: "accounts" });
+        return;
+      }
+
+      const prepared = prepareWorkspaceAccounts(pi, openWorkspaceOrCapabilities, ctx);
+      if (!prepared.available) {
+        ctx.ui.notify(prepared.reason, "error");
+        return;
+      }
+      const action = await ctx.ui.custom<AccountsAction>(
+        (tui, _theme, _keybindings, done) =>
+          new AccountsView(prepared.model, done, {
+            requestRender: () => tui.requestRender(),
+            getTerminalRows: () => tui.terminal.rows,
+          }),
+      );
+      if (action.type !== "cancel") prepared.apply(action);
     },
   });
 }
