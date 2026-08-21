@@ -103,13 +103,14 @@ describe("AccountPreferenceState", () => {
     const state = new AccountPreferenceState(service);
     const appended: AccountPreference[] = [];
     const missing: AccountPreference[] = [];
+    const missingRef = `pin-v1:${"0".repeat(64)}` as const;
 
     const result = state.restore(
       [
         entry({
           provider: "openai-codex",
           mode: "preferred",
-          accountRef: "pin-v1:missing",
+          accountRef: missingRef,
         }),
       ],
       "session-1",
@@ -131,7 +132,7 @@ describe("AccountPreferenceState", () => {
       {
         provider: "openai-codex",
         mode: "preferred",
-        accountRef: "pin-v1:missing",
+        accountRef: missingRef,
       },
     ]);
     expect(JSON.stringify(appended)).not.toContain("secret");
@@ -159,7 +160,7 @@ describe("AccountPreferenceState", () => {
     ]);
   });
 
-  test("selection routes before persistence and rolls routing back when append fails", () => {
+  test("append failure restores an existing Auto preference instead of pinning its serving account", () => {
     const { events, refs, service } = harness();
     const state = new AccountPreferenceState(service);
     state.restore([entry({ provider: "openai-codex", mode: "auto" })], "session-1");
@@ -171,7 +172,58 @@ describe("AccountPreferenceState", () => {
     });
 
     expect(result).toEqual({ ok: false, reason: "persist_failed" });
-    expect(events).toEqual(["pin:22", "append:preferred", "pin:11"]);
+    expect(events).toEqual(["pin:22", "append:preferred", "release"]);
     expect(state.get("openai-codex")).toEqual({ provider: "openai-codex", mode: "auto" });
+  });
+
+  test("append failure restores Preferred during failover instead of pinning the serving account", () => {
+    const { accounts, events, refs, service } = harness();
+    const state = new AccountPreferenceState(service);
+    state.restore(
+      [entry({ provider: "openai-codex", mode: "preferred", accountRef: refs[0] })],
+      "session-1",
+    );
+    accounts[0]!.active = false;
+    accounts[1]!.active = true;
+    events.length = 0;
+
+    const result = state.selectAuto("openai-codex", "session-1", () => {
+      events.push("append:auto");
+      throw new Error("disk full");
+    });
+
+    expect(result).toEqual({ ok: false, reason: "persist_failed" });
+    expect(events).toEqual(["release", "append:auto", "pin:11"]);
+    expect(state.get("openai-codex")).toEqual({
+      provider: "openai-codex",
+      mode: "preferred",
+      accountRef: refs[0],
+    });
+  });
+
+  test("rejects noncanonical persisted pin refs without copying their payload into state", () => {
+    const { service } = harness();
+    const state = new AccountPreferenceState(service);
+    const invalidRefs = [
+      "pin-v1:credential-bytes",
+      `pin-v1:${"A".repeat(64)}`,
+      `pin-v1:${"a".repeat(63)}`,
+    ];
+
+    for (const accountRef of invalidRefs) {
+      state.load([
+        entry({ provider: "openai-codex", mode: "auto" }),
+        {
+          type: "custom",
+          customType: ACCOUNT_PREFERENCE_ENTRY_TYPE,
+          data: { provider: "openai-codex", mode: "preferred", accountRef },
+        },
+      ]);
+      expect(state.get("openai-codex")).toEqual({
+        provider: "openai-codex",
+        mode: "auto",
+      });
+      expect(JSON.stringify(state.get("openai-codex"))).not.toContain(accountRef);
+    }
   });
 });

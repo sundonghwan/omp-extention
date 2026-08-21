@@ -110,6 +110,52 @@ describe("SafeAccountService", () => {
     expect(auth.pinned).toEqual([41]);
   });
 
+  test("treats Auto as successful when release reports no sticky and a fresh list is inactive", () => {
+    let listCalls = 0;
+    const auth: AuthStoragePort = {
+      getCredentialOrigin: () => ({ kind: "oauth" }),
+      listOAuthAccounts: () => {
+        listCalls += 1;
+        return [
+          {
+            position: 0,
+            credentialId: 41,
+            email: "one@example.com",
+            active: false,
+          },
+        ];
+      },
+      pinSessionOAuthAccount: () => true,
+      releaseSessionCredentialForReselection: () => false,
+    };
+
+    expect(new SafeAccountService(auth).setAuto("openai-codex", "session-1")).toBe(true);
+    expect(listCalls).toBe(1);
+  });
+
+  test("reports Auto failure when release fails and a fresh list still has an active sticky", () => {
+    let listCalls = 0;
+    const auth: AuthStoragePort = {
+      getCredentialOrigin: () => ({ kind: "oauth" }),
+      listOAuthAccounts: () => {
+        listCalls += 1;
+        return [
+          {
+            position: 0,
+            credentialId: 41,
+            email: "one@example.com",
+            active: true,
+          },
+        ];
+      },
+      pinSessionOAuthAccount: () => true,
+      releaseSessionCredentialForReselection: () => false,
+    };
+
+    expect(new SafeAccountService(auth).setAuto("openai-codex", "session-1")).toBe(false);
+    expect(listCalls).toBe(1);
+  });
+
   test.each(["runtime", "config"])("marks %s credential origins unselectable", origin => {
     const auth = storage(origin);
     const service = new SafeAccountService(auth);

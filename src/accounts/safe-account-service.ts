@@ -105,7 +105,12 @@ export class SafeAccountService {
     if (this.#authStorage.getCredentialOrigin(provider)?.kind !== "oauth") {
       return false;
     }
-    return this.#authStorage.releaseSessionCredentialForReselection(provider, sessionId);
+    if (this.#authStorage.releaseSessionCredentialForReselection(provider, sessionId)) {
+      return true;
+    }
+    return !this.#authStorage
+      .listOAuthAccounts(provider, sessionId)
+      .some(account => account.active);
   }
 
   setPreferred(

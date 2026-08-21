@@ -51,7 +51,7 @@ function isAccountRef(value: unknown): value is AccountRef {
     return false;
   }
   if (value.startsWith("pin-v1:")) {
-    return value.length > "pin-v1:".length;
+    return /^pin-v1:[0-9a-f]{64}$/.test(value);
   }
   if (!value.startsWith("row-v1:")) {
     return false;
@@ -209,9 +209,12 @@ export class AccountPreferenceState {
     appendPreference: (preference: AccountPreference) => void,
   ): PreferenceSelectionResult {
     const previousPreference = this.#preferences.get(preference.provider);
-    const previousServingRef = this.#service
-      .list(preference.provider, sessionId)
-      .accounts.find(account => account.serving)?.accountRef;
+    const previousServingRef =
+      previousPreference === undefined
+        ? this.#service
+            .list(preference.provider, sessionId)
+            .accounts.find(account => account.serving)?.accountRef
+        : undefined;
     const routed =
       preference.mode === "auto"
         ? this.#service.setAuto(preference.provider, sessionId)
@@ -223,7 +226,15 @@ export class AccountPreferenceState {
     try {
       appendPreference(preference);
     } catch {
-      if (previousServingRef === undefined) {
+      if (previousPreference?.mode === "auto") {
+        this.#service.setAuto(preference.provider, sessionId);
+      } else if (previousPreference?.mode === "preferred") {
+        this.#service.setPreferred(
+          preference.provider,
+          sessionId,
+          previousPreference.accountRef,
+        );
+      } else if (previousServingRef === undefined) {
         this.#service.setAuto(preference.provider, sessionId);
       } else {
         this.#service.setPreferred(preference.provider, sessionId, previousServingRef);

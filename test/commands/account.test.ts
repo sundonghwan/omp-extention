@@ -289,7 +289,7 @@ describe("account preference lifecycle", () => {
           data: {
             provider: "openai-codex",
             mode: "preferred",
-            accountRef: "pin-v1:gone",
+            accountRef: `pin-v1:${"0".repeat(64)}`,
           },
         },
       ],
