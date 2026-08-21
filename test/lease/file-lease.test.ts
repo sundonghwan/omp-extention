@@ -1,5 +1,16 @@
 import { expect, test } from "bun:test";
-import { chmod, mkdir, mkdtemp, readFile, rmdir, unlink, writeFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import {
+  chmod,
+  link,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rmdir,
+  unlink,
+  writeFile,
+} from "node:fs/promises";
 import { hostname, tmpdir } from "node:os";
 import { join } from "node:path";
 import { FileLease, type FileLeaseOwner } from "../../src/lease/file-lease";
@@ -108,6 +119,77 @@ test("a second nonce-A remover never deletes replacement nonce B", async () => {
       await unlink(path);
     } catch {
       // The successful release has already removed the exact lease file.
+    }
+    await rmdir(directory);
+    await rmdir(root);
+  }
+});
+
+test("recovers an orphaned removal claim for the same lease", async () => {
+  const root = await mkdtemp(join(tmpdir(), "omp-lease-orphan-same-"));
+  const directory = join(root, "locks");
+  const path = join(directory, "session.lock");
+  await mkdir(directory, { mode: 0o700 });
+  const acquired = await FileLease.acquire(path, owner(process.pid));
+  expect(acquired.acquired).toBe(true);
+  if (!acquired.acquired) throw new Error("Expected lease acquisition");
+  const claimPath = `${path}.removing-${createHash("sha256")
+    .update(acquired.lease.nonce)
+    .digest("hex")}`;
+  await link(path, claimPath);
+
+  try {
+    expect(await acquired.lease.release()).toBe(true);
+    await expect(lstat(path)).rejects.toMatchObject({ code: "ENOENT" });
+    await expect(lstat(claimPath)).rejects.toMatchObject({ code: "ENOENT" });
+  } finally {
+    try {
+      await unlink(path);
+    } catch {
+      // The recovered release removed the active lease.
+    }
+    try {
+      await unlink(claimPath);
+    } catch {
+      // The recovered release removed the orphaned claim.
+    }
+    await rmdir(directory);
+    await rmdir(root);
+  }
+});
+
+test("reclaims an orphaned old claim without deleting its replacement", async () => {
+  const root = await mkdtemp(join(tmpdir(), "omp-lease-orphan-replacement-"));
+  const directory = join(root, "locks");
+  const path = join(directory, "session.lock");
+  await mkdir(directory, { mode: 0o700 });
+  const initial = await FileLease.acquire(path, owner(process.pid));
+  expect(initial.acquired).toBe(true);
+  if (!initial.acquired) throw new Error("Expected initial lease acquisition");
+  const claimPath = `${path}.removing-${createHash("sha256")
+    .update(initial.lease.nonce)
+    .digest("hex")}`;
+  await link(path, claimPath);
+  await unlink(path);
+  const replacement = await FileLease.acquire(path, owner(process.pid));
+  expect(replacement.acquired).toBe(true);
+  if (!replacement.acquired) throw new Error("Expected replacement lease acquisition");
+
+  try {
+    expect(await initial.lease.release()).toBe(false);
+    expect(JSON.parse(await readFile(path, "utf8")).nonce).toBe(replacement.lease.nonce);
+    await expect(lstat(claimPath)).rejects.toMatchObject({ code: "ENOENT" });
+    expect(await replacement.lease.release()).toBe(true);
+  } finally {
+    try {
+      await unlink(path);
+    } catch {
+      // The replacement release removed its active lease.
+    }
+    try {
+      await unlink(claimPath);
+    } catch {
+      // The obsolete claim was reclaimed.
     }
     await rmdir(directory);
     await rmdir(root);

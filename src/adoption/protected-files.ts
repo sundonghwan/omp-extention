@@ -46,9 +46,9 @@ function modeOf(mode: number): number {
   return mode & 0o777;
 }
 
-async function validateDirectory(
+export async function validateProtectedDirectory(
   directory: string,
-  dependencies: ProtectedFileDependencies,
+  dependencies: ProtectedFileDependencies = {},
 ): Promise<ProtectedWriteResult> {
   const uid = currentUid(dependencies);
   if (uid === undefined) return failure("current owner cannot be determined");
@@ -77,7 +77,7 @@ export async function ensureProtectedDirectory(
   } catch {
     return failure("protected directory cannot be created");
   }
-  return validateDirectory(directory, dependencies);
+  return validateProtectedDirectory(directory, dependencies);
 }
 
 async function openProtectedFile(
@@ -96,7 +96,7 @@ async function openProtectedFile(
     return failure("protected directory is not a regular directory");
   }
 
-  const directoryResult = await validateDirectory(directory, dependencies);
+  const directoryResult = await validateProtectedDirectory(directory, dependencies);
   if (!directoryResult.ok) return directoryResult;
 
   let pathMetadata;
