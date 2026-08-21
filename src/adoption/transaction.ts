@@ -190,7 +190,8 @@ async function recoverPending(
     return null;
   }
 
-  const candidates = (await sessions.listAll())
+  const allSessions = await sessions.listAll();
+  const candidates = allSessions
     .filter(session => session.createdAt >= pending.startedAt)
     .sort((left, right) => right.createdAt - left.createdAt)
     .slice(0, RECOVERY_SESSION_LIMIT);
@@ -217,16 +218,23 @@ async function recoverPending(
   }
 
   const match = matches[0]!;
+  const target = exactTarget(allSessions, match.target.id, match.target.path);
+  if (target === null) {
+    throw new AdoptionError(
+      "recovery_conflict",
+      "The recovered OMP session ID does not identify exactly one session file",
+    );
+  }
   const final = finalFromPending(
     pending,
-    match.target.id,
+    target.id,
     match.provenance.importedAt,
   );
   await store.writeFinal(identity, final);
   await store.deletePending(identity);
   return {
-    ompSessionId: match.target.id,
-    ompSessionPath: match.target.path,
+    ompSessionId: target.id,
+    ompSessionPath: target.path,
     recovered: true,
   };
 }

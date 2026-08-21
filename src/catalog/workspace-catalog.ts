@@ -9,9 +9,16 @@ import {
 } from "../sources/omp-session-source";
 import type { WorkspaceSession } from "./types";
 
+export interface CatalogWarning {
+  readonly source: string;
+  readonly reason: string;
+  readonly recoveryCommand?: string;
+  readonly resultPath?: string;
+}
+
 export interface CatalogScan {
   readonly sessions: WorkspaceSession[];
-  readonly warnings: Array<{ readonly source: string; readonly reason: string }>;
+  readonly warnings: CatalogWarning[];
 }
 
 export interface WorkspaceCatalogOmpSource {

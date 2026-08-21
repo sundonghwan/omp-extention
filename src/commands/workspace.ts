@@ -162,6 +162,10 @@ export function createOpenWorkspace(
         }),
     );
     if (action.type === "cancel") return;
+    if (action.type === "recovery") {
+      ctx.ui.setEditorText(action.value);
+      return;
+    }
     if (action.type === "account") {
       if (!accounts.available) {
         ctx.ui.notify(accounts.reason, "error");

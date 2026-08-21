@@ -242,7 +242,9 @@ describe("Orca handoff helper", () => {
       expect(await listHandoffResultWarnings(root)).toEqual([
         {
           source: `handoff:${REQUEST.nonce}`,
-          reason: `Handoff target_not_ready. Recovery: omp --resume ${SESSION_ID}. Result: ${resultPath}`,
+          reason: "Handoff target_not_ready",
+          recoveryCommand: `omp --resume ${SESSION_ID}`,
+          resultPath,
         },
       ]);
     } finally {

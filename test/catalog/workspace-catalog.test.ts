@@ -464,7 +464,10 @@ describe("WorkspaceCatalogService", () => {
     });
   });
 
-  test("includes durable handoff failure notices in each workspace scan", async () => {
+  test("preserves structured durable handoff recovery values in each workspace scan", async () => {
+    const recoveryCommand = "omp --resume 0198cf0e-9d66-7000-8000-000000000001";
+    const resultPath =
+      "/safe/handoffs/11111111-1111-4111-8111-111111111111.request.json.result";
     const service = new WorkspaceCatalogService({
       ompSource: { list: async () => [] },
       orcaSource: { list: async () => [] },
@@ -473,7 +476,9 @@ describe("WorkspaceCatalogService", () => {
         list: async () => [
           {
             source: "handoff:nonce",
-            reason: "Handoff target_not_ready. Recovery: omp --resume full-id. Result: /safe/result",
+            reason: "Handoff target_not_ready",
+            recoveryCommand,
+            resultPath,
           },
         ],
       },
@@ -484,7 +489,9 @@ describe("WorkspaceCatalogService", () => {
     expect(result.warnings).toEqual([
       {
         source: "handoff:nonce",
-        reason: "Handoff target_not_ready. Recovery: omp --resume full-id. Result: /safe/result",
+        reason: "Handoff target_not_ready",
+        recoveryCommand,
+        resultPath,
       },
     ]);
   });

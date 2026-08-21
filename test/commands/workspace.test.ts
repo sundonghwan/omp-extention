@@ -275,4 +275,91 @@ describe("workspace commands", () => {
     expect(switchCalls).toBe(0);
     expect(notifications).toEqual(["Selected session cannot be opened directly"]);
   });
+  test("retrieves byte-exact scanned recovery values from narrow workspace actions", async () => {
+    const recoveryCommand = "omp --resume 0198cf0e-9d66-7000-8000-000000000001";
+    const resultPath =
+      "/very/long/state/directory/handoffs/11111111-1111-4111-8111-111111111111.request.json.result";
+    const inserted: string[] = [];
+    const renders: string[][] = [];
+    let scans = 0;
+    const openWorkspace = createOpenWorkspace({} as ExtensionAPI, {
+      capabilities: sessionsRegistry(),
+      catalog: {
+        scan: async () => {
+          scans += 1;
+          return {
+            sessions: [],
+            warnings: [
+              {
+                source: "handoff:nonce",
+                reason: "Handoff target_not_ready",
+                recoveryCommand,
+                resultPath,
+              },
+            ],
+          };
+        },
+      },
+      orca: { switchTerminal: async () => undefined },
+    });
+
+    for (const key of ["C", "P"]) {
+      const ctx = {
+        ui: {
+          custom: async (
+            factory: (
+              tui: {
+                requestRender: () => void;
+                terminal: { rows: number };
+              },
+              theme: unknown,
+              keybindings: unknown,
+              done: (action: WorkspaceOverlayAction) => void,
+            ) =>
+              | {
+                  render(width: number): readonly string[];
+                  handleInput(data: string): void;
+                }
+              | Promise<{
+                  render(width: number): readonly string[];
+                  handleInput(data: string): void;
+                }>,
+          ) => {
+            let selected: WorkspaceOverlayAction | undefined;
+            const component = await factory(
+              { requestRender: () => undefined, terminal: { rows: 24 } },
+              undefined,
+              undefined,
+              action => {
+                selected = action;
+              },
+            );
+            renders.push([...component.render(24)]);
+            component.handleInput(key);
+            return selected ?? { type: "cancel" };
+          },
+          setEditorText: (text: string) => inserted.push(text),
+        },
+        waitForIdle: async () => undefined,
+        switchSession: async () => ({ cancelled: false }),
+        shutdown: () => undefined,
+        sessionManager: {
+          getSessionId: () => "session-1",
+          getBranch: () => [],
+        },
+      } as unknown as ExtensionCommandContext;
+
+      await openWorkspace({ ctx });
+    }
+
+    expect(scans).toBe(2);
+    for (const rendered of renders) {
+      expect(rendered).toContain("Recovery 1/1");
+      expect(rendered).toContain("C: command  P: path");
+      expect(rendered.join("\n")).not.toContain(recoveryCommand);
+      expect(rendered.join("\n")).not.toContain(resultPath);
+    }
+    expect(inserted).toEqual([recoveryCommand, resultPath]);
+  });
+
 });

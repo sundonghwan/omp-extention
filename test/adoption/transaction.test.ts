@@ -384,6 +384,33 @@ describe("adoptSession", () => {
     expect(h.store.pending).toBeNull();
   });
 
+  test("loading recovery rejects a duplicate full ID when only one path matches provenance", async () => {
+    const h = harness();
+    h.store.pending = pending("loading");
+    const matchingPath = "/omp/recovered.jsonl";
+    h.catalog.sessions.push(
+      { id: "omp-recovered", path: matchingPath, createdAt: 9_500 },
+      { id: "omp-recovered", path: "/omp/duplicate.jsonl", createdAt: 9_400 },
+    );
+    h.catalog.provenance.set(matchingPath, {
+      sourceKey: makeSourceIdentity("codex", "native-1").sourceKey,
+      sessionFormat: "codex",
+      nativeSessionId: "native-1",
+      adapterId: "codex",
+      adapterVersion: 1,
+      importedAt: 9_100,
+    });
+
+    const error = await captureAdoptionError(() =>
+      adoptSession(request, { registry: h.registry, store: h.store, sessions: h.catalog }),
+    );
+
+    expect(error.code).toBe("recovery_conflict");
+    expect(h.counts().persistCalls).toBe(0);
+    expect(h.store.final).toBeNull();
+    expect(h.store.pending).not.toBeNull();
+  });
+
   test("loading recovery with two provenance matches fails closed", async () => {
     const h = harness();
     h.store.pending = pending("loading");

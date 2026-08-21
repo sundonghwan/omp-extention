@@ -124,4 +124,63 @@ describe("WorkspaceOverlay", () => {
 
     expect(actions).toEqual([]);
   });
+
+  test("keeps every recovery command and result path byte-exact behind narrow-width actions", () => {
+    const actions: WorkspaceOverlayAction[] = [];
+    const firstCommand = "omp --resume 0198cf0e-9d66-7000-8000-000000000001";
+    const firstPath =
+      "/very/long/state/directory/handoffs/11111111-1111-4111-8111-111111111111.request.json.result";
+    const secondCommand = "omp --resume 0198cf0e-9d66-7000-8000-000000000002";
+    const secondPath =
+      "/very/long/state/directory/handoffs/22222222-2222-4222-8222-222222222222.request.json.result";
+    const view = new WorkspaceOverlay({
+      sessions: [session],
+      accounts: {
+        provider: "unavailable",
+        origin: undefined,
+        selectable: false,
+        accounts: [],
+        preference: undefined,
+      },
+      warnings: [
+        {
+          source: "handoff:first",
+          reason: "Handoff target_not_ready",
+          recoveryCommand: firstCommand,
+          resultPath: firstPath,
+        },
+        {
+          source: "handoff:second",
+          reason: "Handoff target_start_failed",
+          recoveryCommand: secondCommand,
+          resultPath: secondPath,
+        },
+        ...Array.from({ length: 30 }, (_, index) => ({
+          source: `source:${index}`,
+          reason: "Source scan failed",
+        })),
+      ] as never,
+      onAction: action => actions.push(action),
+    });
+
+    const rendered = view.render(24);
+    expect(rendered).toContain("Recovery 1/2 · [ / ]");
+    expect(rendered).toContain("C: command  P: path");
+    expect(rendered.join("\n")).not.toContain(firstCommand);
+    expect(rendered.join("\n")).not.toContain(firstPath);
+
+    view.handleInput("C");
+    view.handleInput("P");
+    view.handleInput("]");
+    view.handleInput("C");
+    view.handleInput("P");
+
+    expect(actions).toEqual([
+      { type: "recovery", kind: "command", value: firstCommand },
+      { type: "recovery", kind: "resultPath", value: firstPath },
+      { type: "recovery", kind: "command", value: secondCommand },
+      { type: "recovery", kind: "resultPath", value: secondPath },
+    ]);
+  });
+
 });

@@ -249,6 +249,8 @@ export function handoffResultStore(path: string): ProtectedJsonStore<HandoffResu
 export interface HandoffResultWarning {
   readonly source: string;
   readonly reason: string;
+  readonly recoveryCommand?: string;
+  readonly resultPath?: string;
 }
 
 export async function listHandoffResultWarnings(
@@ -273,15 +275,19 @@ export async function listHandoffResultWarnings(
     if (!loaded.ok || loaded.value === null) {
       warnings.push({
         source: "handoff",
-        reason: `Handoff result is unreadable. Result: ${path}`,
+        reason: "Handoff result is unreadable",
+        resultPath: path,
       });
       continue;
     }
     if (loaded.value.ok) continue;
-    const recovery = loaded.value.recoveryCommand ?? "manual recovery command unavailable";
     warnings.push({
       source: `handoff:${loaded.value.nonce}`,
-      reason: `Handoff ${loaded.value.code}. Recovery: ${recovery}. Result: ${path}`,
+      reason: `Handoff ${loaded.value.code}`,
+      ...(loaded.value.recoveryCommand === undefined
+        ? {}
+        : { recoveryCommand: loaded.value.recoveryCommand }),
+      resultPath: path,
     });
   }
   return warnings;
