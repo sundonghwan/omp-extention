@@ -1,0 +1,10 @@
+{
+  "ok": true,
+  "result": {
+    "runtime": {
+      "reachable": true,
+      "preview": "SECRET STATUS PREVIEW"
+    },
+    "lastMessage": "SECRET STATUS MESSAGE"
+  }
+}

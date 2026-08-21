@@ -1,0 +1,58 @@
+{
+  "ok": true,
+  "result": {
+    "worktrees": [
+      {
+        "worktreeId": "repo-1::/work/project",
+        "path": "/work/project",
+        "lastActivityAt": 1787289000000,
+        "status": "active",
+        "preview": "SECRET WORKTREE PREVIEW",
+        "agents": [
+          {
+            "paneKey": "tab-exact:leaf-exact",
+            "state": "done",
+            "agentType": "codex",
+            "interrupted": true,
+            "updatedAt": 1787288990000,
+            "prompt": "SECRET PROMPT"
+          },
+          {
+            "paneKey": "tab-idle:leaf-idle",
+            "agentType": "claude",
+            "interrupted": false,
+            "updatedAt": 1787288980000,
+            "lastMessage": "SECRET LAST MESSAGE"
+          },
+          {
+            "paneKey": "tab-working:leaf-working",
+            "state": "working",
+            "agentType": "codex",
+            "interrupted": false,
+            "updatedAt": 1787288970000
+          },
+          {
+            "paneKey": "tab-duplicate:leaf-duplicate",
+            "agentType": "codex",
+            "interrupted": false,
+            "updatedAt": 1787288960000
+          }
+        ]
+      },
+      {
+        "worktreeId": "repo-2::/work/other",
+        "path": "/work/other",
+        "lastActivityAt": 1787288000000,
+        "status": "inactive",
+        "agents": [
+          {
+            "paneKey": "tab-exact:leaf-exact",
+            "agentType": "codex",
+            "interrupted": false,
+            "updatedAt": 1787287990000
+          }
+        ]
+      }
+    ]
+  }
+}

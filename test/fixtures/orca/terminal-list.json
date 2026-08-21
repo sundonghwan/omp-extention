@@ -1,0 +1,48 @@
+{
+  "ok": true,
+  "result": {
+    "terminals": [
+      {
+        "handle": "term-exact",
+        "worktreeId": "repo-1::/work/project",
+        "worktreePath": "/work/project",
+        "tabId": "tab-exact",
+        "leafId": "leaf-exact",
+        "lastOutputAt": 1787288995000,
+        "preview": "SECRET TERMINAL PREVIEW"
+      },
+      {
+        "handle": "term-idle",
+        "worktreeId": "repo-1::/work/project",
+        "worktreePath": "/work/project",
+        "tabId": "tab-idle",
+        "leafId": "leaf-idle",
+        "lastOutputAt": 1787288985000
+      },
+      {
+        "handle": "term-near-match",
+        "worktreeId": "repo-1::/work/project",
+        "worktreePath": "/work/project",
+        "tabId": "tab-working",
+        "leafId": "leaf-other",
+        "lastOutputAt": 1787288975000
+      },
+      {
+        "handle": "term-duplicate-a",
+        "worktreeId": "repo-1::/work/project",
+        "worktreePath": "/work/project",
+        "tabId": "tab-duplicate",
+        "leafId": "leaf-duplicate",
+        "lastOutputAt": 1787288965000
+      },
+      {
+        "handle": "term-duplicate-b",
+        "worktreeId": "repo-1::/work/project",
+        "worktreePath": "/work/project",
+        "tabId": "tab-duplicate",
+        "leafId": "leaf-duplicate",
+        "lastOutputAt": 1787288966000
+      }
+    ]
+  }
+}
