@@ -59,6 +59,61 @@ test("an old owner cannot release a replacement lease with a different nonce", a
   }
 });
 
+test("a second nonce-A remover never deletes replacement nonce B", async () => {
+  const root = await mkdtemp(join(tmpdir(), "omp-lease-interleave-"));
+  const directory = join(root, "locks");
+  const path = join(directory, "session.lock");
+  await mkdir(directory, { mode: 0o700 });
+
+  let signalBothReaders: (() => void) | undefined;
+  const bothReaders = new Promise<void>((resolve) => {
+    signalBothReaders = resolve;
+  });
+  const continueRemoval: Array<() => void> = [];
+  const dependencies = {
+    beforeRemovalClaim: async () => {
+      if (continueRemoval.length >= 2) return;
+      await new Promise<void>((resolve) => {
+        continueRemoval.push(resolve);
+        if (continueRemoval.length === 2) signalBothReaders?.();
+      });
+    },
+  };
+  const initial = await FileLease.acquire(path, owner(process.pid), dependencies);
+  expect(initial.acquired).toBe(true);
+  if (!initial.acquired) throw new Error("Expected initial lease acquisition");
+
+  try {
+    const releaseA = initial.lease.release();
+    const releaseB = initial.lease.release();
+    const bothReadBeforeCompletion = await Promise.race([
+      bothReaders.then(() => true),
+      Promise.all([releaseA, releaseB]).then(() => false),
+    ]);
+    expect(bothReadBeforeCompletion).toBe(true);
+
+    continueRemoval[0]?.();
+    expect(await Promise.race([releaseA, releaseB])).toBe(true);
+
+    const replacement = await FileLease.acquire(path, owner(process.pid), dependencies);
+    expect(replacement.acquired).toBe(true);
+    if (!replacement.acquired) throw new Error("Expected replacement lease acquisition");
+
+    continueRemoval[1]?.();
+    expect((await Promise.all([releaseA, releaseB])).sort()).toEqual([false, true]);
+    expect(JSON.parse(await readFile(path, "utf8")).nonce).toBe(replacement.lease.nonce);
+    expect(await replacement.lease.release()).toBe(true);
+  } finally {
+    try {
+      await unlink(path);
+    } catch {
+      // The successful release has already removed the exact lease file.
+    }
+    await rmdir(directory);
+    await rmdir(root);
+  }
+});
+
 test("recovers a dead same-host PID lease before acquiring", async () => {
   const root = await mkdtemp(join(tmpdir(), "omp-lease-stale-"));
   const directory = join(root, "locks");

@@ -1,6 +1,6 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { constants, type Stats } from "node:fs";
-import { lstat, open, unlink } from "node:fs/promises";
+import { link, lstat, open, unlink } from "node:fs/promises";
 import { hostname as systemHostname } from "node:os";
 import { dirname, resolve } from "node:path";
 import {
@@ -30,6 +30,7 @@ export interface FileLeaseDependencies extends ProtectedFileDependencies {
   readonly isProcessAlive?: (
     pid: number,
   ) => boolean | undefined | Promise<boolean | undefined>;
+  readonly beforeRemovalClaim?: (expectedNonce: string) => void | Promise<void>;
 }
 
 export type FileLeaseAcquireResult =
@@ -110,18 +111,56 @@ function storeFor(
   );
 }
 
-async function unlinkMatchingNonce(
+async function removeMatchingNonce(
   path: string,
   nonce: string,
-  dependencies: ProtectedFileDependencies,
+  dependencies: FileLeaseDependencies,
 ): Promise<boolean> {
   const reread = await storeFor(path, dependencies).read();
   if (!reread.ok || reread.value === null || reread.value.nonce !== nonce) return false;
+
   try {
+    await dependencies.beforeRemovalClaim?.(nonce);
+  } catch {
+    return false;
+  }
+  const nonceDigest = createHash("sha256").update(nonce).digest("hex");
+  const claimPath = `${path}.removing-${nonceDigest}`;
+  // The hard-link claim keeps the lease pathname occupied and serializes same-nonce removers
+  // until the claimed inode is verified, so a later pathname replacement cannot be unlinked.
+  let claimMetadata: Stats | undefined;
+  try {
+    await link(path, claimPath);
+    claimMetadata = await lstat(claimPath);
+  } catch {
+    return false;
+  }
+
+  try {
+    const claimed = await storeFor(claimPath, dependencies).read();
+    if (!claimed.ok || claimed.value === null || claimed.value.nonce !== nonce) return false;
+
+    const currentPath = await lstat(path);
+    const currentClaim = await lstat(claimPath);
+    if (
+      currentPath.dev !== currentClaim.dev ||
+      currentPath.ino !== currentClaim.ino ||
+      currentClaim.dev !== claimMetadata.dev ||
+      currentClaim.ino !== claimMetadata.ino
+    ) {
+      return false;
+    }
+
+    const finalReread = await storeFor(path, dependencies).read();
+    if (!finalReread.ok || finalReread.value === null || finalReread.value.nonce !== nonce) {
+      return false;
+    }
     await unlink(path);
     return true;
   } catch {
     return false;
+  } finally {
+    await cleanupCreatedFile(claimPath, claimMetadata);
   }
 }
 
@@ -137,12 +176,12 @@ async function cleanupCreatedFile(path: string, created: Stats): Promise<void> {
 export class FileLease {
   readonly #path: string;
   readonly #record: FileLeaseRecord;
-  readonly #dependencies: ProtectedFileDependencies;
+  readonly #dependencies: FileLeaseDependencies;
 
   private constructor(
     path: string,
     record: FileLeaseRecord,
-    dependencies: ProtectedFileDependencies,
+    dependencies: FileLeaseDependencies,
   ) {
     this.#path = path;
     this.#record = record;
@@ -224,11 +263,7 @@ export class FileLease {
         }
 
         if (
-          !(await unlinkMatchingNonce(
-            canonicalPath,
-            existing.value.nonce,
-            protectedDependencies,
-          ))
+          !(await removeMatchingNonce(canonicalPath, existing.value.nonce, dependencies))
         ) {
           return { acquired: false, reason: "stale lease changed before recovery" };
         }
@@ -243,7 +278,7 @@ export class FileLease {
         await handle.close();
         return {
           acquired: true,
-          lease: new FileLease(canonicalPath, record, protectedDependencies),
+          lease: new FileLease(canonicalPath, record, dependencies),
         };
       } catch {
         try {
@@ -260,6 +295,6 @@ export class FileLease {
   }
 
   async release(): Promise<boolean> {
-    return unlinkMatchingNonce(this.#path, this.#record.nonce, this.#dependencies);
+    return removeMatchingNonce(this.#path, this.#record.nonce, this.#dependencies);
   }
 }
