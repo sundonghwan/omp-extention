@@ -1,4 +1,7 @@
-import type { ExtensionAPI } from "@oh-my-pi/pi-coding-agent";
+import type {
+  ExtensionAPI,
+  ExtensionCommandContext,
+} from "@oh-my-pi/pi-coding-agent";
 import type { WorkspaceSession } from "../catalog/types";
 import type { CapabilityRegistry } from "../runtime/capabilities";
 import { OmpSessionSource } from "../sources/omp-session-source";
@@ -8,10 +11,22 @@ export interface SessionListSource {
   list(): Promise<WorkspaceSession[]>;
 }
 
+export interface SessionsCommandHandlers {
+  readonly adopt?: (
+    session: WorkspaceSession,
+    ctx: ExtensionCommandContext,
+  ) => Promise<void> | void;
+  readonly orca?: (
+    session: WorkspaceSession,
+    ctx: ExtensionCommandContext,
+  ) => Promise<void> | void;
+}
+
 export function registerSessionsCommand(
   pi: ExtensionAPI,
   capabilities: CapabilityRegistry,
   source: SessionListSource = new OmpSessionSource(),
+  handlers: SessionsCommandHandlers = {},
 ): void {
   pi.registerCommand("sessions", {
     description: "Browse and switch global OMP sessions",
@@ -28,9 +43,28 @@ export function registerSessionsCommand(
 
       const sessions = await source.list();
       const action = await ctx.ui.custom<SessionsAction>((tui, _theme, _keybindings, done) =>
-        new SessionsView(sessions, done, { requestRender: () => tui.requestRender() }),
+        new SessionsView(sessions, done, {
+          requestRender: () => tui.requestRender(),
+          getTerminalRows: () => tui.terminal.rows,
+        }),
       );
-      if (action.type !== "open") {
+      if (action.type === "cancel") {
+        return;
+      }
+      if (action.type === "adopt") {
+        if (handlers.adopt === undefined) {
+          ctx.ui.notify("Session adoption is unavailable", "error");
+          return;
+        }
+        await handlers.adopt(action.session, ctx);
+        return;
+      }
+      if (action.type === "orca") {
+        if (handlers.orca === undefined) {
+          ctx.ui.notify("Orca session action is unavailable", "error");
+          return;
+        }
+        await handlers.orca(action.session, ctx);
         return;
       }
 

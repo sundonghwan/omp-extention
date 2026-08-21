@@ -75,4 +75,32 @@ describe("SessionsView", () => {
     expect(rendered).toContain("/work/signals");
     expect(rendered).toContain("time unknown");
   });
+
+  test("bounds large lists to terminal rows and keeps the selection visible", () => {
+    const sessions = Array.from({ length: 8 }, (_, index) =>
+      session(
+        `session-${index}`,
+        `Session ${index}`,
+        `/work/${index}`,
+        NOW - index * 1_000,
+      ),
+    );
+    const view = new SessionsView(sessions, () => undefined, {
+      now: () => NOW,
+      getTerminalRows: () => 7,
+    });
+
+    const initial = view.render(100);
+    expect(initial).toHaveLength(7);
+    expect(initial.join("\n")).toContain("> [omp] Session 0");
+    expect(initial.join("\n")).not.toContain("Session 1");
+
+    view.handleInput("\x1b[B");
+
+    const afterDown = view.render(100);
+    expect(view.selectedSession).toBe(sessions[1]);
+    expect(afterDown).toHaveLength(7);
+    expect(afterDown.join("\n")).toContain("> [omp] Session 1");
+    expect(afterDown.join("\n")).not.toContain("Session 0");
+  });
 });

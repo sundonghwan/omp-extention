@@ -38,6 +38,16 @@ function captureHandler(
   registry: CapabilityRegistry,
   events: string[],
   sessions: readonly WorkspaceSession[] = [selected],
+  handlers: {
+    adopt?: (
+      session: WorkspaceSession,
+      ctx: ExtensionCommandContext,
+    ) => Promise<void> | void;
+    orca?: (
+      session: WorkspaceSession,
+      ctx: ExtensionCommandContext,
+    ) => Promise<void> | void;
+  } = {},
 ): RegisteredCommand["handler"] {
   let handler: RegisteredCommand["handler"] | undefined;
   const api = {
@@ -46,12 +56,17 @@ function captureHandler(
       handler = options.handler;
     },
   } as unknown as ExtensionAPI;
-  registerSessionsCommand(api, registry, {
-    list: async () => {
-      events.push("list");
-      return [...sessions];
+  registerSessionsCommand(
+    api,
+    registry,
+    {
+      list: async () => {
+        events.push("list");
+        return [...sessions];
+      },
     },
-  });
+    handlers,
+  );
   if (!handler) {
     throw new Error("sessions command was not registered");
   }
@@ -167,6 +182,58 @@ describe("/sessions command", () => {
 
     expect(events).toEqual(["list", "custom"]);
     expect(notifications).toEqual([{ message: "Selected session has no path", type: "error" }]);
+  });
+
+  test("dispatches adopt and Orca actions through provided handlers", async () => {
+    const events: string[] = [];
+    const notifications: Array<{ message: string; type: string | undefined }> = [];
+    const adopted: WorkspaceSession[] = [];
+    const openedInOrca: WorkspaceSession[] = [];
+    const handler = captureHandler(availableRegistry(), events, [selected], {
+      adopt: session => {
+        events.push("adopt");
+        adopted.push(session);
+      },
+      orca: session => {
+        events.push("orca");
+        openedInOrca.push(session);
+      },
+    });
+
+    await handler(
+      "",
+      commandContext({ type: "adopt", session: selected }, events, notifications),
+    );
+    await handler(
+      "",
+      commandContext({ type: "orca", session: selected }, events, notifications),
+    );
+
+    expect(events).toEqual(["list", "custom", "adopt", "list", "custom", "orca"]);
+    expect(adopted).toEqual([selected]);
+    expect(openedInOrca).toEqual([selected]);
+    expect(notifications).toEqual([]);
+  });
+
+  test("reports unavailable adopt and Orca actions instead of silently closing", async () => {
+    const events: string[] = [];
+    const notifications: Array<{ message: string; type: string | undefined }> = [];
+    const handler = captureHandler(availableRegistry(), events);
+
+    await handler(
+      "",
+      commandContext({ type: "adopt", session: selected }, events, notifications),
+    );
+    await handler(
+      "",
+      commandContext({ type: "orca", session: selected }, events, notifications),
+    );
+
+    expect(events).toEqual(["list", "custom", "list", "custom"]);
+    expect(notifications).toEqual([
+      { message: "Session adoption is unavailable", type: "error" },
+      { message: "Orca session action is unavailable", type: "error" },
+    ]);
   });
 
   test("the extension entrypoint registers /sessions", async () => {

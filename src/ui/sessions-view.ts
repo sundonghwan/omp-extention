@@ -7,6 +7,10 @@ import {
 import { rankWorkspaceSessions } from "../catalog/search";
 import type { WorkspaceSession } from "../catalog/types";
 
+const DEFAULT_TERMINAL_ROWS = 24;
+const FIXED_RENDER_ROWS = 5;
+const SESSION_RENDER_ROWS = 2;
+
 export type SessionsAction =
   | { type: "open"; session: WorkspaceSession }
   | { type: "adopt"; session: WorkspaceSession }
@@ -16,6 +20,7 @@ export type SessionsAction =
 export interface SessionsViewOptions {
   readonly now?: () => number;
   readonly requestRender?: () => void;
+  readonly getTerminalRows?: () => number;
 }
 
 function singleLine(value: string): string {
@@ -66,9 +71,11 @@ export class SessionsView implements Component {
   readonly #onAction: (action: SessionsAction) => void;
   readonly #now: () => number;
   readonly #requestRender: () => void;
+  readonly #getTerminalRows: () => number;
   #query = "";
   #filtered: WorkspaceSession[];
   #selectedIndex = 0;
+  #viewportStart = 0;
 
   constructor(
     sessions: readonly WorkspaceSession[],
@@ -79,6 +86,7 @@ export class SessionsView implements Component {
     this.#onAction = onAction;
     this.#now = options.now ?? Date.now;
     this.#requestRender = options.requestRender ?? (() => undefined);
+    this.#getTerminalRows = options.getTerminalRows ?? (() => DEFAULT_TERMINAL_ROWS);
     this.#filtered = rankWorkspaceSessions(sessions, "");
   }
 
@@ -97,6 +105,7 @@ export class SessionsView implements Component {
     this.#query = query;
     this.#filtered = rankWorkspaceSessions(this.#sessions, query);
     this.#selectedIndex = 0;
+    this.#viewportStart = 0;
     this.#requestRender();
   }
 
@@ -109,7 +118,27 @@ export class SessionsView implements Component {
       return;
     }
     this.#selectedIndex = next;
+    this.#keepSelectionVisible(this.#visibleSessionCount(this.#terminalRows()));
     this.#requestRender();
+  }
+
+  #terminalRows(): number {
+    const rows = Math.trunc(this.#getTerminalRows());
+    return Number.isFinite(rows) ? Math.max(1, rows) : DEFAULT_TERMINAL_ROWS;
+  }
+
+  #visibleSessionCount(terminalRows: number): number {
+    return Math.max(1, Math.floor((terminalRows - FIXED_RENDER_ROWS) / SESSION_RENDER_ROWS));
+  }
+
+  #keepSelectionVisible(visibleCount: number): void {
+    const maxStart = Math.max(0, this.#filtered.length - visibleCount);
+    if (this.#selectedIndex < this.#viewportStart) {
+      this.#viewportStart = this.#selectedIndex;
+    } else if (this.#selectedIndex >= this.#viewportStart + visibleCount) {
+      this.#viewportStart = this.#selectedIndex - visibleCount + 1;
+    }
+    this.#viewportStart = Math.max(0, Math.min(maxStart, this.#viewportStart));
   }
 
   handleInput(data: string): void {
@@ -161,6 +190,7 @@ export class SessionsView implements Component {
     if (width <= 0) {
       return [];
     }
+    const terminalRows = this.#terminalRows();
 
     const lines = [
       truncateToWidth("Sessions", width),
@@ -173,11 +203,14 @@ export class SessionsView implements Component {
     if (this.#filtered.length === 0) {
       lines.push(truncateToWidth("No sessions found", width));
       lines.push("", truncateToWidth("[Enter open · A adopt · O Orca · Esc cancel]", width));
-      return lines;
+      return lines.slice(0, terminalRows);
     }
 
     const now = this.#now();
-    for (let index = 0; index < this.#filtered.length; index += 1) {
+    const visibleCount = this.#visibleSessionCount(terminalRows);
+    this.#keepSelectionVisible(visibleCount);
+    const viewportEnd = Math.min(this.#filtered.length, this.#viewportStart + visibleCount);
+    for (let index = this.#viewportStart; index < viewportEnd; index += 1) {
       const session = this.#filtered[index]!;
       const prefix = index === this.#selectedIndex ? "> " : "  ";
       lines.push(
@@ -194,6 +227,6 @@ export class SessionsView implements Component {
       );
     }
     lines.push("", truncateToWidth("[Enter open · A adopt · O Orca · Esc cancel]", width));
-    return lines;
+    return lines.slice(0, terminalRows);
   }
 }
