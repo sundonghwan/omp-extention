@@ -40,6 +40,7 @@ export interface WorkspaceSession {
   readonly nativeSessionId?: string;
   readonly ompSessionId?: string;
   readonly sessionPath?: string;
+  readonly sourcePath?: string;
 
   readonly title: string;
   readonly cwd: string;
@@ -55,4 +56,18 @@ export interface WorkspaceSession {
     readonly terminalHandle?: string;
     readonly live: boolean;
   };
+}
+
+export function verifiedOmpSessionPath(session: WorkspaceSession): string | undefined {
+  if (
+    session.catalogSource !== "omp" ||
+    session.sessionFormat !== "omp" ||
+    (session.adoption.state !== "native" && session.adoption.state !== "adopted") ||
+    session.ompSessionId === undefined ||
+    session.ompSessionId.trim().length === 0
+  ) {
+    return undefined;
+  }
+  const path = session.sessionPath?.trim();
+  return path ? path : undefined;
 }

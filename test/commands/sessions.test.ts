@@ -1,4 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type {
   ExtensionAPI,
   ExtensionCommandContext,
@@ -236,7 +240,9 @@ describe("/sessions command", () => {
     );
 
     expect(events).toEqual(["list", "custom"]);
-    expect(notifications).toEqual([{ message: "Selected session has no path", type: "error" }]);
+    expect(notifications).toEqual([
+      { message: "Selected session cannot be opened directly", type: "error" },
+    ]);
   });
 
   test("dispatches adopt, Orca, and standalone actions through provided handlers", async () => {
@@ -316,11 +322,18 @@ describe("/sessions command", () => {
     ]);
   });
 
-  test("Orca handoff waits for idle, prepares the helper, then requests source shutdown", async () => {
+  test("Orca handoff confirms exact recovery command and result path before source shutdown", async () => {
     const events: string[] = [];
+    const recoveryCommand = "omp --resume 0198cf0e-9d66-7000-8000-000000000001";
+    const resultPath = "/safe/handoffs/request.json.result";
     const handler = createSessionsOrcaHandoffHandler({
       prepare: async () => {
         events.push("prepare:spawned");
+        return {
+          requestPath: "/safe/handoffs/request.json",
+          resultPath,
+          recoveryCommand,
+        };
       },
     });
     const context = {
@@ -331,6 +344,10 @@ describe("/sessions command", () => {
         events.push("shutdown");
       },
       ui: {
+        confirm: async (title: string, body: string) => {
+          events.push(`confirm:${title}:${body}`);
+          return true;
+        },
         notify: () => {
           events.push("notify");
         },
@@ -339,7 +356,44 @@ describe("/sessions command", () => {
 
     await handler(selected, context);
 
-    expect(events).toEqual(["idle", "prepare:spawned", "shutdown"]);
+    expect(events).toEqual([
+      "idle",
+      "prepare:spawned",
+      `confirm:Hand off to Orca:Manual recovery: ${recoveryCommand}\nResult: ${resultPath}`,
+      "shutdown",
+    ]);
+  });
+
+  test("cancelling the Orca recovery confirmation preserves the source process", async () => {
+    const events: string[] = [];
+    const handler = createSessionsOrcaHandoffHandler({
+      prepare: async () => ({
+        requestPath: "/safe/handoffs/request.json",
+        resultPath: "/safe/handoffs/request.json.result",
+        recoveryCommand: "omp --resume 0198cf0e-9d66-7000-8000-000000000001",
+      }),
+    });
+    const context = {
+      waitForIdle: async () => {
+        events.push("idle");
+      },
+      shutdown: () => {
+        events.push("shutdown");
+      },
+      ui: {
+        confirm: async () => {
+          events.push("confirm");
+          return false;
+        },
+        notify: () => {
+          events.push("notify");
+        },
+      },
+    } as unknown as ExtensionCommandContext;
+
+    await handler(selected, context);
+
+    expect(events).toEqual(["idle", "confirm"]);
   });
 
   test("Orca handoff preparation failure leaves the source running", async () => {
@@ -435,7 +489,7 @@ describe("/sessions command", () => {
       sessionFormat: "codex",
       ownerAgent: "codex",
       nativeSessionId: "codex-1",
-      sessionPath: "/foreign/codex-1.jsonl",
+      sourcePath: "/foreign/codex-1.jsonl",
       title: "Foreign session",
       cwd: "/work/korail",
       updatedAt: 1_000,
@@ -558,5 +612,42 @@ describe("/sessions command", () => {
     expect(notifications).toEqual([
       { message: "Working foreign sessions cannot be adopted", type: "error" },
     ]);
+  });
+
+  test("never opens a foreign JSONL path or changes its checksum", async () => {
+    const root = await mkdtemp(join(tmpdir(), "omp-sessions-open-guard-"));
+    const path = join(root, "codex.jsonl");
+    const transcript = `${JSON.stringify({ type: "session_meta", payload: { id: "native-1" } })}\n`;
+    try {
+      await writeFile(path, transcript, { mode: 0o600 });
+      const before = createHash("sha256").update(await readFile(path)).digest("hex");
+      const foreign: WorkspaceSession = {
+        ...selected,
+        key: "foreign",
+        catalogSource: "foreign-store",
+        sessionFormat: "codex",
+        sourcePath: path,
+        sessionPath: path,
+        adoption: { state: "importable", adapterId: "codex" },
+      };
+      const events: string[] = [];
+      const notifications: Array<{ message: string; type: string | undefined }> = [];
+      const handler = captureHandler(availableRegistry(), events, [foreign]);
+
+      await handler(
+        "",
+        commandContext({ type: "open", session: foreign }, events, notifications),
+      );
+
+      expect(events).toEqual(["list", "custom"]);
+      expect(notifications).toEqual([
+        { message: "Selected session cannot be opened directly", type: "error" },
+      ]);
+      expect(
+        createHash("sha256").update(await readFile(path)).digest("hex"),
+      ).toBe(before);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

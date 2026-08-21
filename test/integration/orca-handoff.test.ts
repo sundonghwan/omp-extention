@@ -194,9 +194,12 @@ function request(
   };
 }
 
-function durableDependencies(events: string[]) {
+function durableDependencies(events: string[], fixture: DurableFixture) {
   const openSession = defaultDurableSessionDependencies().openSession;
   return {
+    listSessions: async () => [
+      { id: fixture.sessionId, path: fixture.sessionPath },
+    ],
     openSession: async (path: string) => {
       events.push("session:validate");
       const session = await openSession(path);
@@ -227,7 +230,7 @@ test("standalone to Orca creates no terminal until source exit, lease release, a
 
     const dependencies: OrcaHandoffExecutionDependencies = {
       ...quiescence(events, leasePath),
-      ...durableDependencies(events),
+      ...durableDependencies(events, fixture),
       orca: {
         createTerminal: async (selector, command) => {
           events.push(`terminal:create:${selector}:${command}`);
@@ -243,6 +246,7 @@ test("standalone to Orca creates no terminal until source exit, lease release, a
             exitCode: null,
           };
         },
+        closeTerminal: async () => undefined,
       },
     };
     const exitCode = await runHandoffHelper("orca", requestPath, {
@@ -271,6 +275,7 @@ test("standalone to Orca creates no terminal until source exit, lease release, a
       code: "complete",
       completedAt: 1_200,
       nonce: value.nonce,
+      recoveryCommand: `omp --resume ${fixture.sessionId}`,
     });
     expectCompletedContext(await captureNextProviderContext(fixture.sessionPath));
   } finally {
@@ -293,7 +298,7 @@ test("Orca to standalone helper consumes its request only after quiescence and v
 
     const dependencies: StandaloneHandoffExecutionDependencies = {
       ...quiescence(events, leasePath),
-      ...durableDependencies(events),
+      ...durableDependencies(events, fixture),
       execOmp: async fullSessionId => {
         events.push(`omp:exec:${fullSessionId}`);
         expect(await exists(`${requestPath}.claimed`)).toBe(false);
@@ -330,6 +335,7 @@ test("Orca to standalone helper consumes its request only after quiescence and v
       code: "complete",
       completedAt: 1_200,
       nonce: value.nonce,
+      recoveryCommand: `omp --resume ${fixture.sessionId}`,
     });
     expectCompletedContext(await captureNextProviderContext(fixture.sessionPath));
   } finally {

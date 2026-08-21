@@ -131,6 +131,38 @@ describe("SessionsView", () => {
     expect(actions).toEqual([]);
   });
 
+  test("Enter adopts importable rows and ignores broken or unsupported rows", () => {
+    const actions: SessionsAction[] = [];
+    const importable: WorkspaceSession = {
+      ...runtime,
+      key: "foreign",
+      catalogSource: "foreign-store",
+      sessionFormat: "codex",
+      sourcePath: "/foreign/native.jsonl",
+      adoption: { state: "importable", adapterId: "codex" },
+    };
+    const broken: WorkspaceSession = {
+      ...withoutSessionPath(runtime),
+      key: "broken",
+      adoption: { state: "broken", reason: "Duplicate OMP session ID" },
+    };
+    const unsupported: WorkspaceSession = {
+      ...withoutSessionPath(runtime),
+      key: "unsupported",
+      adoption: {
+        state: "unsupported",
+        code: "source_unreadable",
+        reason: "Source is unreadable",
+      },
+    };
+
+    new SessionsView([importable], action => actions.push(action)).handleInput("\r");
+    new SessionsView([broken], action => actions.push(action)).handleInput("\r");
+    new SessionsView([unsupported], action => actions.push(action)).handleInput("\r");
+
+    expect(actions).toEqual([{ type: "adopt", session: importable }]);
+  });
+
   test("renders every visible session title, CWD, and relative activity", () => {
     const view = new SessionsView([runtime, signals], () => undefined, { now: () => NOW });
 

@@ -11,6 +11,7 @@ import {
 import {
   handoffRequestStore,
   handoffResultPath,
+  listHandoffResultWarnings,
   redactedHandoffResult,
   type HandoffRequestV1,
 } from "../../src/orca/handoff";
@@ -57,6 +58,10 @@ function quiescingDependencies(events: string[]): OrcaHandoffExecutionDependenci
       events.push(exists ? "lease:present" : "lease:gone");
       return exists;
     },
+    listSessions: async () => {
+      events.push("sessions:list");
+      return [{ id: SESSION_ID, path: REQUEST.sessionPath }];
+    },
     openSession: async path => {
       events.push(`session:open:${path}`);
       return {
@@ -74,6 +79,9 @@ function quiescingDependencies(events: string[]): OrcaHandoffExecutionDependenci
         events.push(`wait:${handle}`);
         return idleResult();
       },
+      closeTerminal: async handle => {
+        events.push(`close:${handle}`);
+      },
     },
   };
 }
@@ -90,12 +98,14 @@ describe("Orca handoff helper", () => {
       code: "complete",
       completedAt: 12,
       nonce: REQUEST.nonce,
+      recoveryCommand: `omp --resume ${SESSION_ID}`,
     });
     expect(events).toEqual([
       "source:alive",
       "source:exited",
       "lease:present",
       "lease:gone",
+      "sessions:list",
       "session:open:/protected/session.jsonl",
       "session:close",
       `create:worktree-full-id:omp --resume ${SESSION_ID}`,
@@ -120,6 +130,7 @@ describe("Orca handoff helper", () => {
       code: "session_mismatch",
       completedAt: 12,
       nonce: REQUEST.nonce,
+      recoveryCommand: `omp --resume ${SESSION_ID}`,
     });
     expect(JSON.stringify(result)).not.toContain("private-leaf");
     expect(events.some(event => event.startsWith("create:"))).toBe(false);
@@ -133,10 +144,12 @@ describe("Orca handoff helper", () => {
       sleep: async milliseconds => { now += milliseconds; },
       isProcessAlive: () => true,
       leaseExists: async () => false,
+      listSessions: async () => [],
       openSession: async () => { throw new Error("raw session path must not leak"); },
       orca: {
         createTerminal: async () => { targetStarted = true; return createdTerminal(); },
         waitForTuiIdle: async () => idleResult(),
+        closeTerminal: async () => undefined,
       },
     });
 
@@ -146,12 +159,14 @@ describe("Orca handoff helper", () => {
       code: "source_timeout",
       completedAt: 30_000,
       nonce: REQUEST.nonce,
+      recoveryCommand: `omp --resume ${SESSION_ID}`,
     });
     expect(Object.keys(result).sort()).toEqual([
       "code",
       "completedAt",
       "nonce",
       "ok",
+      "recoveryCommand",
       "schemaVersion",
     ]);
     expect(targetStarted).toBe(false);
@@ -170,6 +185,7 @@ describe("Orca handoff helper", () => {
             sleep: async () => undefined,
             isProcessAlive: () => false,
             leaseExists: async () => false,
+            listSessions: async () => [{ id: SESSION_ID, path: REQUEST.sessionPath }],
             openSession: async () => ({
               getSessionId: () => "0198cf0e-9d66-7000-8000-000000000099",
               getLeafId: () => "raw-private-leaf",
@@ -180,6 +196,7 @@ describe("Orca handoff helper", () => {
                 throw new Error("must not start");
               },
               waitForTuiIdle: async () => idleResult(),
+              closeTerminal: async () => undefined,
             },
           }),
         executeStandalone: async request =>
@@ -195,9 +212,39 @@ describe("Orca handoff helper", () => {
         code: "session_mismatch",
         completedAt: 12,
         nonce: REQUEST.nonce,
+        recoveryCommand: `omp --resume ${SESSION_ID}`,
       });
       expect(JSON.stringify(result)).not.toContain("raw-private-leaf");
       expect((await Bun.file(resultPath).stat()).mode & 0o777).toBe(0o600);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  test("durably surfaces a failed helper result with the exact recovery command and result path", async () => {
+    const root = await mkdtemp(join(tmpdir(), "omp-helper-recovery-test-"));
+    const requestPath = join(root, "handoffs", `${REQUEST.nonce}.request.json`);
+    try {
+      expect((await handoffRequestStore(requestPath).write(REQUEST)).ok).toBe(true);
+      expect(
+        await runHandoffHelper("orca", requestPath, {
+          now: () => 12,
+          executeOrca: async request =>
+            redactedHandoffResult(request, false, "target_not_ready", 12),
+          executeStandalone: async request =>
+            redactedHandoffResult(request, false, "target_start_failed", 12),
+        }),
+      ).toBe(1);
+
+      const resultPath = handoffResultPath(requestPath);
+      const stored = await Bun.file(resultPath).json();
+      expect(stored.recoveryCommand).toBe(`omp --resume ${SESSION_ID}`);
+      expect(await listHandoffResultWarnings(root)).toEqual([
+        {
+          source: `handoff:${REQUEST.nonce}`,
+          reason: `Handoff target_not_ready. Recovery: omp --resume ${SESSION_ID}. Result: ${resultPath}`,
+        },
+      ]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }
@@ -255,7 +302,41 @@ describe("Orca handoff helper", () => {
     }
   });
 
-  test("does not report success when Orca never reaches tui-idle", async () => {
+  test("closes the exact created terminal when tui-idle readiness is false", async () => {
+    const events: string[] = [];
+    const dependencies = quiescingDependencies(events);
+    dependencies.orca.waitForTuiIdle = async handle => {
+      events.push(`wait:${handle}`);
+      return {
+        ...idleResult(),
+        satisfied: false,
+        status: "timeout",
+      };
+    };
+
+    const result = await executeOrcaHandoff(REQUEST, dependencies);
+
+    expect(result.code).toBe("target_not_ready");
+    expect(result.ok).toBe(false);
+    expect(events.at(-1)).toBe("close:terminal-handle");
+  });
+
+  test("closes the exact created terminal when readiness throws", async () => {
+    const events: string[] = [];
+    const dependencies = quiescingDependencies(events);
+    dependencies.orca.waitForTuiIdle = async handle => {
+      events.push(`wait:${handle}`);
+      throw new Error("raw wait failure");
+    };
+
+    const result = await executeOrcaHandoff(REQUEST, dependencies);
+
+    expect(result.code).toBe("target_start_failed");
+    expect(result.ok).toBe(false);
+    expect(events.at(-1)).toBe("close:terminal-handle");
+  });
+
+  test("distinguishes target cleanup failure after readiness failure", async () => {
     const events: string[] = [];
     const dependencies = quiescingDependencies(events);
     dependencies.orca.waitForTuiIdle = async () => ({
@@ -263,10 +344,31 @@ describe("Orca handoff helper", () => {
       satisfied: false,
       status: "timeout",
     });
+    dependencies.orca.closeTerminal = async handle => {
+      events.push(`close:${handle}`);
+      throw new Error("raw close failure");
+    };
 
     const result = await executeOrcaHandoff(REQUEST, dependencies);
 
-    expect(result.code).toBe("target_not_ready");
+    expect(result.code).toBe("target_cleanup_failed");
     expect(result.ok).toBe(false);
+    expect(events.at(-1)).toBe("close:terminal-handle");
+    expect(JSON.stringify(result)).not.toContain("raw close failure");
+  });
+
+  test("fails closed before opening or launching when the resume ID is duplicated", async () => {
+    const events: string[] = [];
+    const dependencies = quiescingDependencies(events);
+    dependencies.listSessions = async () => [
+      { id: SESSION_ID, path: REQUEST.sessionPath },
+      { id: SESSION_ID, path: "/protected/duplicate.jsonl" },
+    ];
+
+    const result = await executeOrcaHandoff(REQUEST, dependencies);
+
+    expect(result.code).toBe("session_mismatch");
+    expect(events.some(event => event.startsWith("session:open"))).toBe(false);
+    expect(events.some(event => event.startsWith("create:"))).toBe(false);
   });
 });

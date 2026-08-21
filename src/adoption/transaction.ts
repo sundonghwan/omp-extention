@@ -18,6 +18,7 @@ import {
   type AdoptionProvenanceData,
 } from "./provenance";
 import { makeSourceIdentity, type SourceIdentity } from "./source-key";
+import { resolveUniqueOmpSessionTarget } from "../sources/omp-session-source";
 
 const RECOVERY_SESSION_LIMIT = 256;
 
@@ -133,12 +134,11 @@ function exactTarget(
   ompSessionId: string,
   ompSessionPath?: string,
 ): AdoptionSessionTarget | null {
-  const matches = sessions.filter(
-    session =>
-      session.id === ompSessionId &&
-      (ompSessionPath === undefined || session.path === ompSessionPath),
-  );
-  return matches.length === 1 ? matches[0]! : null;
+  return resolveUniqueOmpSessionTarget(
+    sessions,
+    ompSessionId,
+    ompSessionPath,
+  ) ?? null;
 }
 
 async function existingFinalOutcome(

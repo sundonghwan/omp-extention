@@ -8,6 +8,7 @@ import { rankWorkspaceSessions } from "../catalog/search";
 import {
   OMP_HANDOFF_UNAVAILABLE_REASON,
   type WorkspaceSession,
+  verifiedOmpSessionPath,
 } from "../catalog/types";
 
 const DEFAULT_TERMINAL_ROWS = 24;
@@ -60,7 +61,7 @@ function isOmpHandoffTarget(session: WorkspaceSession): boolean {
 }
 
 function hasVerifiedSessionPath(session: WorkspaceSession): boolean {
-  return session.sessionPath !== undefined && session.sessionPath.trim().length > 0;
+  return verifiedOmpSessionPath(session) !== undefined;
 }
 
 function adoptionLabel(session: WorkspaceSession): string {
@@ -100,21 +101,22 @@ function canHandoffOmp(session: WorkspaceSession): boolean {
 }
 
 function actionHelp(session: WorkspaceSession | undefined): string {
-  if (
-    session !== undefined &&
-    isOmpHandoffTarget(session) &&
-    !hasVerifiedSessionPath(session)
-  ) {
-    const orcaAction = hasUniqueLiveHandle(session) ? "O Orca" : "O unavailable (OMP source)";
-    return `[Enter unavailable · A adopt · ${orcaAction} · S unavailable (OMP source) · Esc cancel]`;
+  if (session === undefined) {
+    return "[Enter unavailable · A adopt · O unavailable · S unavailable · Esc cancel]";
   }
-  if (
-    session?.adoption.state === "unsupported" &&
-    !hasUniqueLiveHandle(session)
-  ) {
-    return `[Enter open · A adopt · O unavailable (${session.adoption.code}) · S standalone · Esc cancel]`;
+  if (session.adoption.state === "importable") {
+    const orcaAction = hasUniqueLiveHandle(session) ? "O Orca" : "O unavailable";
+    return `[Enter adopt · A adopt · ${orcaAction} · S unavailable · Esc cancel]`;
   }
-  return "[Enter open · A adopt · O Orca · S standalone · Esc cancel]";
+  if (!hasVerifiedSessionPath(session)) {
+    const orcaAction = hasUniqueLiveHandle(session)
+      ? "O Orca"
+      : session.adoption.state === "unsupported"
+        ? `O unavailable (${session.adoption.code})`
+        : "O unavailable";
+    return `[Enter unavailable · A unavailable · ${orcaAction} · S unavailable · Esc cancel]`;
+  }
+  return "[Enter open · A unavailable · O Orca · S standalone · Esc cancel]";
 }
 
 export class SessionsView implements Component {
@@ -207,7 +209,9 @@ export class SessionsView implements Component {
     }
     if (matchesKey(data, "enter") || matchesKey(data, "return") || data === "\n") {
       const session = this.selectedSession;
-      if (session) {
+      if (session?.adoption.state === "importable") {
+        this.#onAction({ type: "adopt", session });
+      } else if (session !== undefined && hasVerifiedSessionPath(session)) {
         this.#onAction({ type: "open", session });
       }
       return;

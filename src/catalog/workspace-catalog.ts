@@ -3,6 +3,10 @@ import type { ExternalSession, ForeignSessionAdapter } from "../adapters/types";
 import type { AdoptionRecordV1 } from "../adoption/adoption-store";
 import { makeSourceIdentity, type SourceIdentity } from "../adoption/source-key";
 import { rankWorkspaceSessions } from "./search";
+import {
+  resolveUniqueOmpSessionTarget,
+  type OmpSessionTarget,
+} from "../sources/omp-session-source";
 import type { WorkspaceSession } from "./types";
 
 export interface CatalogScan {
@@ -22,11 +26,16 @@ export interface WorkspaceCatalogAdoptionStore {
   readFinal(identity: SourceIdentity): Promise<AdoptionRecordV1 | null>;
 }
 
+export interface WorkspaceCatalogHandoffResults {
+  list(): Promise<CatalogScan["warnings"]>;
+}
+
 export interface WorkspaceCatalogDependencies {
   readonly ompSource: WorkspaceCatalogOmpSource;
   readonly orcaSource: WorkspaceCatalogOrcaSource;
   readonly adapters: AdapterRegistry;
   readonly adoptionStore?: WorkspaceCatalogAdoptionStore;
+  readonly handoffResults?: WorkspaceCatalogHandoffResults;
 }
 
 interface SourceTask {
@@ -39,10 +48,18 @@ interface StableExternal {
   readonly session: WorkspaceSession;
 }
 
+interface CatalogOmpTarget extends OmpSessionTarget {
+  readonly session: WorkspaceSession;
+}
+
 const SOURCE_FAILURE_REASON = "Source scan failed";
 const ADOPTION_FAILURE_REASON = "Adoption state could not be read";
 
-function foreignSession(ref: ExternalSession, adapter: ForeignSessionAdapter): StableExternal {
+function foreignSession(
+  ref: ExternalSession,
+  adapter: ForeignSessionAdapter,
+  readable: boolean,
+): StableExternal {
   const identity = makeSourceIdentity(ref.sessionFormat, ref.nativeSessionId);
   return {
     identity,
@@ -52,15 +69,41 @@ function foreignSession(ref: ExternalSession, adapter: ForeignSessionAdapter): S
       sessionFormat: ref.sessionFormat,
       ownerAgent: ref.sessionFormat,
       nativeSessionId: ref.nativeSessionId,
-      sessionPath: ref.path,
+      sourcePath: ref.path,
       title: ref.title ?? ref.firstMessage ?? ref.nativeSessionId,
       cwd: ref.cwd,
       ...(ref.createdAt === undefined ? {} : { createdAt: ref.createdAt }),
       ...(ref.updatedAt === undefined ? {} : { updatedAt: ref.updatedAt }),
       lifecycle: "unknown",
-      adoption: { state: "importable", adapterId: adapter.id },
+      adoption: readable
+        ? { state: "importable", adapterId: adapter.id }
+        : {
+            state: "unsupported",
+            code: "source_unreadable",
+            reason: "Foreign source failed boundary validation",
+          },
     },
   };
+}
+
+async function projectForeignSessions(
+  adapter: ForeignSessionAdapter,
+  signal?: AbortSignal,
+): Promise<WorkspaceSession[]> {
+  const discovered = await adapter.discover(signal);
+  return Promise.all(
+    discovered.map(async ref => {
+      signal?.throwIfAborted();
+      try {
+        await adapter.fingerprint(ref);
+        signal?.throwIfAborted();
+        return foreignSession(ref, adapter, true).session;
+      } catch {
+        signal?.throwIfAborted();
+        return foreignSession(ref, adapter, false).session;
+      }
+    }),
+  );
 }
 
 function stableOrcaSession(
@@ -195,13 +238,24 @@ export class WorkspaceCatalogService {
       },
       ...adapters.map(adapter => ({
         source: `foreign:${adapter.id}`,
-        run: async () => (await adapter.discover(signal)).map(ref => foreignSession(ref, adapter).session),
+        run: () => projectForeignSessions(adapter, signal),
       })),
     ];
 
     const settled = await Promise.allSettled(tasks.map(task => task.run()));
+    const handoffResults = this.#dependencies.handoffResults
+      ? await Promise.allSettled([this.#dependencies.handoffResults.list()])
+      : [];
     signal?.throwIfAborted();
     const warnings: CatalogScan["warnings"] = [];
+    if (handoffResults[0]?.status === "fulfilled") {
+      warnings.push(...handoffResults[0].value);
+    } else if (handoffResults[0]?.status === "rejected") {
+      warnings.push({
+        source: "handoff",
+        reason: "Handoff results could not be read",
+      });
+    }
     let ompSessions: WorkspaceSession[] = [];
     let ompSourceAvailable = false;
     let orcaSessions: WorkspaceSession[] = [];
@@ -275,10 +329,18 @@ export class WorkspaceCatalogService {
       : stableRows.map(() => ({ status: "fulfilled", value: null }) as const);
     signal?.throwIfAborted();
 
-    const ompById = new Map(
-      ompSessions.flatMap(session =>
-        session.ompSessionId === undefined ? [] : [[session.ompSessionId, session] as const],
-      ),
+    const ompTargets: CatalogOmpTarget[] = ompSessions.flatMap(session =>
+      session.ompSessionId === undefined
+        ? []
+        : [
+            {
+              id: session.ompSessionId,
+              ...(session.sessionPath === undefined
+                ? {}
+                : { path: session.sessionPath }),
+              session,
+            },
+          ],
     );
     const adoptedOmpById = new Map<string, WorkspaceSession>();
     const externalRows: WorkspaceSession[] = [];
@@ -297,7 +359,10 @@ export class WorkspaceCatalogService {
         externalRows.push(row.session);
         continue;
       }
-      const ompSession = ompById.get(adoption.value.ompSessionId);
+      const ompSession = resolveUniqueOmpSessionTarget(
+        ompTargets,
+        adoption.value.ompSessionId,
+      )?.session;
       if (ompSession === undefined) {
         externalRows.push(
           ompSourceAvailable

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { lstat, realpath, stat } from "node:fs/promises";
+import { lstat, readdir, realpath, stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import {
   basename,
@@ -12,6 +12,7 @@ import {
 } from "node:path";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent";
 import { ProtectedJsonStore } from "../adoption/protected-files";
+import { resolveUniqueOmpSessionTarget, type OmpSessionTarget } from "../sources/omp-session-source";
 import type { OrcaClient, OrcaWorktree } from "./client";
 
 export const HANDOFF_SOURCE_TIMEOUT_MS = 30_000;
@@ -42,7 +43,8 @@ export type HandoffResultCode =
   | "lease_timeout"
   | "session_mismatch"
   | "target_start_failed"
-  | "target_not_ready";
+  | "target_not_ready"
+  | "target_cleanup_failed";
 
 export interface HandoffResultV1 {
   readonly schemaVersion: 1;
@@ -50,6 +52,7 @@ export interface HandoffResultV1 {
   readonly code: HandoffResultCode;
   readonly completedAt: number;
   readonly nonce: string;
+  readonly recoveryCommand?: string;
 }
 
 export type HandoffErrorCode =
@@ -135,6 +138,7 @@ export interface SourceQuiescenceDependencies {
 }
 
 export interface DurableSessionDependencies {
+  listSessions: () => Promise<readonly OmpSessionTarget[]>;
   openSession: (path: string) => Promise<DurableSessionView>;
 }
 
@@ -195,7 +199,11 @@ export function isHandoffRequestV1(value: unknown): value is HandoffRequestV1 {
 export function isHandoffResultV1(value: unknown): value is HandoffResultV1 {
   if (typeof value !== "object" || value === null) return false;
   const fields = value as Record<string, unknown>;
-  if (!hasExactKeys(fields, ["schemaVersion", "ok", "code", "completedAt", "nonce"])) {
+  const baseKeys = ["schemaVersion", "ok", "code", "completedAt", "nonce"];
+  if (
+    !hasExactKeys(fields, baseKeys) &&
+    !hasExactKeys(fields, [...baseKeys, "recoveryCommand"])
+  ) {
     return false;
   }
   return (
@@ -207,11 +215,16 @@ export function isHandoffResultV1(value: unknown): value is HandoffResultV1 {
       fields.code === "lease_timeout" ||
       fields.code === "session_mismatch" ||
       fields.code === "target_start_failed" ||
-      fields.code === "target_not_ready") &&
+      fields.code === "target_not_ready" ||
+      fields.code === "target_cleanup_failed") &&
     typeof fields.completedAt === "number" &&
     Number.isFinite(fields.completedAt) &&
     typeof fields.nonce === "string" &&
-    UUID_PATTERN.test(fields.nonce)
+    UUID_PATTERN.test(fields.nonce) &&
+    (fields.recoveryCommand === undefined ||
+      (typeof fields.recoveryCommand === "string" &&
+        fields.recoveryCommand.startsWith("omp --resume ") &&
+        UUID_PATTERN.test(fields.recoveryCommand.slice("omp --resume ".length))))
   );
 }
 
@@ -231,6 +244,47 @@ export function handoffResultStore(path: string): ProtectedJsonStore<HandoffResu
     schemaVersion: HANDOFF_RESULT_SCHEMA_VERSION,
     validate: isHandoffResultV1,
   });
+}
+
+export interface HandoffResultWarning {
+  readonly source: string;
+  readonly reason: string;
+}
+
+export async function listHandoffResultWarnings(
+  stateDirectory: string,
+): Promise<HandoffResultWarning[]> {
+  const directory = join(stateDirectory, "handoffs");
+  let names: string[];
+  try {
+    names = (await readdir(directory))
+      .filter(name => name.endsWith(".request.json.result"))
+      .sort()
+      .slice(-100);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+    throw new Error("Handoff results could not be listed");
+  }
+
+  const warnings: HandoffResultWarning[] = [];
+  for (const name of names) {
+    const path = join(directory, name);
+    const loaded = await handoffResultStore(path).read();
+    if (!loaded.ok || loaded.value === null) {
+      warnings.push({
+        source: "handoff",
+        reason: `Handoff result is unreadable. Result: ${path}`,
+      });
+      continue;
+    }
+    if (loaded.value.ok) continue;
+    const recovery = loaded.value.recoveryCommand ?? "manual recovery command unavailable";
+    warnings.push({
+      source: `handoff:${loaded.value.nonce}`,
+      reason: `Handoff ${loaded.value.code}. Recovery: ${recovery}. Result: ${path}`,
+    });
+  }
+  return warnings;
 }
 
 export async function selectOrcaWorktree(
@@ -375,7 +429,7 @@ export function spawnHandoffHelper(
 }
 
 export function redactedHandoffResult(
-  request: Pick<HandoffRequestV1, "nonce">,
+  request: Pick<HandoffRequestV1, "nonce"> & Partial<Pick<HandoffRequestV1, "sessionId">>,
   ok: boolean,
   code: HandoffResultCode,
   completedAt: number,
@@ -386,6 +440,9 @@ export function redactedHandoffResult(
     code,
     completedAt,
     nonce: request.nonce,
+    ...(request.sessionId !== undefined && UUID_PATTERN.test(request.sessionId)
+      ? { recoveryCommand: `omp --resume ${request.sessionId}` }
+      : {}),
   };
 }
 
@@ -412,6 +469,21 @@ export async function validateDurableSession(
   request: HandoffRequestV1,
   dependencies: DurableSessionDependencies,
 ): Promise<boolean> {
+  let listed: readonly OmpSessionTarget[];
+  try {
+    listed = await dependencies.listSessions();
+  } catch {
+    return false;
+  }
+  if (
+    resolveUniqueOmpSessionTarget(
+      listed,
+      request.sessionId,
+      request.sessionPath,
+    ) === undefined
+  ) {
+    return false;
+  }
   let session: DurableSessionView;
   try {
     session = await dependencies.openSession(request.sessionPath);
@@ -459,6 +531,11 @@ export function defaultSourceQuiescenceDependencies(): SourceQuiescenceDependenc
 
 export function defaultDurableSessionDependencies(): DurableSessionDependencies {
   return {
+    listSessions: async () =>
+      (await SessionManager.listAll()).map(session => ({
+        id: session.id,
+        path: session.path,
+      })),
     openSession: async path => {
       const canonical = await realpath(path);
       if (canonical !== path) throw new Error("session path mismatch");

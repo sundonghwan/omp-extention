@@ -7,7 +7,7 @@ import {
   resolveStateDir,
   type StateDirResolution,
 } from "../adoption/state-dir";
-import type { WorkspaceSession } from "../catalog/types";
+import { verifiedOmpSessionPath, type WorkspaceSession } from "../catalog/types";
 import type { CapabilityRegistry } from "../runtime/capabilities";
 import { OmpSessionSource } from "../sources/omp-session-source";
 import { type SessionsAction, SessionsView } from "../ui/sessions-view";
@@ -45,7 +45,14 @@ export interface SessionsAdoptHandlerDependencies {
 }
 
 export interface SessionsOrcaHandoffService {
-  prepare(session: WorkspaceSession, ctx: ExtensionCommandContext): Promise<unknown>;
+  prepare(
+    session: WorkspaceSession,
+    ctx: ExtensionCommandContext,
+  ): Promise<{
+    readonly requestPath: string;
+    readonly resultPath: string;
+    readonly recoveryCommand: string;
+  }>;
 }
 
 export interface SessionsStandaloneHandoffService {
@@ -61,8 +68,12 @@ export function createSessionsOrcaHandoffHandler(
   return async (session, ctx) => {
     try {
       await ctx.waitForIdle();
-      await service.prepare(session, ctx);
-      ctx.shutdown();
+      const prepared = await service.prepare(session, ctx);
+      const confirmed = await ctx.ui.confirm(
+        "Hand off to Orca",
+        `Manual recovery: ${prepared.recoveryCommand}\nResult: ${prepared.resultPath}`,
+      );
+      if (confirmed) ctx.shutdown();
     } catch {
       ctx.ui.notify("Session handoff could not be prepared", "error");
     }
@@ -98,7 +109,9 @@ export function createSessionsAdoptHandler(
     if (
       session.adoption.state !== "importable" ||
       session.nativeSessionId === undefined ||
-      session.sessionPath === undefined
+      session.nativeSessionId.trim().length === 0 ||
+      session.sourcePath === undefined ||
+      session.sourcePath.trim().length === 0
     ) {
       ctx.ui.notify("Selected session is not a validated foreign source", "error");
       return;
@@ -128,7 +141,7 @@ export function createSessionsAdoptHandler(
       "Adopt foreign session",
       [
         `Source: ${session.sessionFormat} / ${session.nativeSessionId}`,
-        `Path: ${session.sessionPath}`,
+        `Path: ${session.sourcePath}`,
         `Title: ${session.title}`,
         `CWD: ${session.cwd}`,
         "",
@@ -250,9 +263,9 @@ export function registerSessionsCommand(
         return;
       }
 
-      const path = action.session.sessionPath;
-      if (path === undefined || path.trim().length === 0) {
-        ctx.ui.notify("Selected session has no path", "error");
+      const path = verifiedOmpSessionPath(action.session);
+      if (path === undefined) {
+        ctx.ui.notify("Selected session cannot be opened directly", "error");
         return;
       }
 

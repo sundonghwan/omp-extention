@@ -432,4 +432,31 @@ describe("adoptSession", () => {
     expect(error.code).toBe("adoption_broken");
     expect(h.counts()).toEqual({ persistCalls: 0, fingerprintCalls: 0, loadCalls: 0 });
   });
+
+  test("an existing final record fails closed when its full OMP ID is duplicated", async () => {
+    const h = harness();
+    const identity = makeSourceIdentity("codex", "native-1");
+    h.store.final = {
+      schemaVersion: 1,
+      sourceKey: identity.sourceKey,
+      sessionFormat: identity.sessionFormat,
+      nativeSessionId: identity.nativeSessionId,
+      ompSessionId: "duplicate",
+      adapterId: "codex",
+      adapterVersion: 1,
+      adoptedAt: 1,
+      sourceFingerprint,
+    };
+    h.catalog.sessions.push(
+      { id: "duplicate", path: "/omp/first.jsonl", createdAt: 1 },
+      { id: "duplicate", path: "/omp/second.jsonl", createdAt: 2 },
+    );
+
+    const error = await captureAdoptionError(() =>
+      adoptSession(request, { registry: h.registry, store: h.store, sessions: h.catalog }),
+    );
+
+    expect(error.code).toBe("adoption_broken");
+    expect(h.counts()).toEqual({ persistCalls: 0, fingerprintCalls: 0, loadCalls: 0 });
+  });
 });

@@ -15,7 +15,11 @@ import {
   validateDurableSession,
   waitForSourceQuiescence,
 } from "./handoff";
-import { OrcaClient } from "./client";
+import {
+  OrcaClient,
+  type OrcaCreatedTerminal,
+  type OrcaWaitResult,
+} from "./client";
 import {
   type BeforeStandaloneExec,
   executeStandaloneHandoff,
@@ -24,9 +28,28 @@ import {
 export interface OrcaHandoffExecutionDependencies
   extends SourceQuiescenceDependencies,
     DurableSessionDependencies {
-  orca: Pick<OrcaClient, "createTerminal" | "waitForTuiIdle">;
+  orca: Pick<OrcaClient, "createTerminal" | "waitForTuiIdle" | "closeTerminal">;
 }
 
+
+async function failedAfterCreate(
+  request: HandoffRequestV1,
+  dependencies: OrcaHandoffExecutionDependencies,
+  handle: string,
+  code: "target_start_failed" | "target_not_ready",
+): Promise<HandoffResultV1> {
+  try {
+    await dependencies.orca.closeTerminal(handle);
+  } catch {
+    return redactedHandoffResult(
+      request,
+      false,
+      "target_cleanup_failed",
+      dependencies.now(),
+    );
+  }
+  return redactedHandoffResult(request, false, code, dependencies.now());
+}
 export async function executeOrcaHandoff(
   request: HandoffRequestV1,
   dependencies: OrcaHandoffExecutionDependencies = defaultOrcaDependencies(),
@@ -44,21 +67,12 @@ export async function executeOrcaHandoff(
     );
   }
 
+  let created: OrcaCreatedTerminal;
   try {
-    const created = await dependencies.orca.createTerminal(
+    created = await dependencies.orca.createTerminal(
       request.worktreeSelector,
       `omp --resume ${request.sessionId}`,
     );
-    const readiness = await dependencies.orca.waitForTuiIdle(created.handle);
-    if (!readiness.satisfied) {
-      return redactedHandoffResult(
-        request,
-        false,
-        "target_not_ready",
-        dependencies.now(),
-      );
-    }
-    return redactedHandoffResult(request, true, "complete", dependencies.now());
   } catch {
     return redactedHandoffResult(
       request,
@@ -67,6 +81,27 @@ export async function executeOrcaHandoff(
       dependencies.now(),
     );
   }
+
+  let readiness: OrcaWaitResult;
+  try {
+    readiness = await dependencies.orca.waitForTuiIdle(created.handle);
+  } catch {
+    return failedAfterCreate(
+      request,
+      dependencies,
+      created.handle,
+      "target_start_failed",
+    );
+  }
+  if (!readiness.satisfied) {
+    return failedAfterCreate(
+      request,
+      dependencies,
+      created.handle,
+      "target_not_ready",
+    );
+  }
+  return redactedHandoffResult(request, true, "complete", dependencies.now());
 }
 
 function defaultOrcaDependencies(): OrcaHandoffExecutionDependencies {

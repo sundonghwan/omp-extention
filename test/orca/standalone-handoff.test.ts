@@ -51,6 +51,10 @@ function dependencies(events: string[]): StandaloneHandoffExecutionDependencies 
       events.push(exists ? "lease:present" : "lease:gone");
       return exists;
     },
+    listSessions: async () => {
+      events.push("sessions:list");
+      return [{ id: SESSION_ID, path: REQUEST.sessionPath }];
+    },
     openSession: async path => {
       events.push(`session:open:${path}`);
       return {
@@ -121,12 +125,14 @@ describe("standalone handoff", () => {
       code: "complete",
       completedAt: 102,
       nonce: REQUEST.nonce,
+      recoveryCommand: `omp --resume ${SESSION_ID}`,
     });
     expect(events).toEqual([
       "source:alive",
       "source:exited",
       "lease:present",
       "lease:gone",
+      "sessions:list",
       "session:open:/protected/session.jsonl",
       "session:close",
       "claim:consumed",
@@ -151,6 +157,7 @@ describe("standalone handoff", () => {
       code: "session_mismatch",
       completedAt: 102,
       nonce: REQUEST.nonce,
+      recoveryCommand: `omp --resume ${SESSION_ID}`,
     });
     expect(JSON.stringify(result)).not.toContain("other-private-leaf");
     expect(events.some(event => event.startsWith("exec:"))).toBe(false);
@@ -178,6 +185,7 @@ describe("standalone handoff", () => {
       code: "target_start_failed",
       completedAt: 102,
       nonce: REQUEST.nonce,
+      recoveryCommand: `omp --resume ${SESSION_ID}`,
     });
     expect(events.slice(-2)).toEqual(["claim:consumed", "exec:setup-failed"]);
     expect(JSON.stringify(result)).not.toContain("executable lookup");
@@ -192,6 +200,7 @@ describe("standalone handoff", () => {
       sleep: async milliseconds => { now += milliseconds; },
       isProcessAlive: () => true,
       leaseExists: async () => false,
+      listSessions: async () => [],
       openSession: async () => { throw new Error("must not open while source is alive"); },
       execOmp: () => { execCount += 1; return Promise.resolve(0); },
     });

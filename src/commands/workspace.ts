@@ -5,6 +5,7 @@ import type {
 import type { CatalogScan } from "../catalog/workspace-catalog";
 import {
   OMP_HANDOFF_UNAVAILABLE_REASON,
+  verifiedOmpSessionPath,
   type WorkspaceSession,
 } from "../catalog/types";
 import type { OrcaClient } from "../orca/client";
@@ -43,7 +44,7 @@ function liveTerminalHandle(session: WorkspaceSession): string | undefined {
 }
 
 function hasVerifiedSessionPath(session: WorkspaceSession): boolean {
-  return session.sessionPath !== undefined && session.sessionPath.trim().length > 0;
+  return verifiedOmpSessionPath(session) !== undefined;
 }
 
 async function dispatchSessionAction(
@@ -53,9 +54,9 @@ async function dispatchSessionAction(
 ): Promise<void> {
   const session = action.session;
   if (action.type === "open") {
-    const path = session.sessionPath;
-    if (path === undefined || path.trim().length === 0) {
-      ctx.ui.notify("Selected session has no path", "error");
+    const path = verifiedOmpSessionPath(session);
+    if (path === undefined) {
+      ctx.ui.notify("Selected session cannot be opened directly", "error");
       return;
     }
     await ctx.waitForIdle();

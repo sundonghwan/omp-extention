@@ -167,13 +167,14 @@ describe("WorkspaceCatalogService", () => {
       key: makeSourceIdentity("codex", "native-1").sourceKey,
       catalogSource: "foreign-store",
       nativeSessionId: "native-1",
-      sessionPath: "/foreign/native-1.jsonl",
+      sourcePath: "/foreign/native-1.jsonl",
       title: "Foreign title",
       cwd: "/foreign/cwd",
       lifecycle: "working",
       adoption: { state: "importable", adapterId: "codex" },
       orca: { terminalHandle: "fresh-handle", live: true },
     });
+    expect(result.sessions[0]?.sessionPath).toBeUndefined();
   });
 
   test("keeps one distinct live handle actionable across duplicate exact-identity rows", async () => {
@@ -362,5 +363,129 @@ describe("WorkspaceCatalogService", () => {
       makeSourceIdentity("codex", "native-1").sourceKey,
       "orca-runtime:worktree:pane",
     ].sort());
+  });
+
+  test("validates every foreign fingerprint without loading transcripts and isolates unreadable rows", async () => {
+    let loadCalls = 0;
+    const fingerprinted: string[] = [];
+    const foreignAdapter: ForeignSessionAdapter = {
+      ...adapter("codex", []),
+      discover: async () => [
+        {
+          sessionFormat: "codex",
+          nativeSessionId: "blocked",
+          path: "/outside/blocked.jsonl",
+          cwd: "/work/project",
+        },
+        {
+          sessionFormat: "codex",
+          nativeSessionId: "valid",
+          path: "/foreign/valid.jsonl",
+          cwd: "/work/project",
+        },
+      ],
+      fingerprint: async ref => {
+        fingerprinted.push(ref.nativeSessionId);
+        if (ref.nativeSessionId === "blocked") {
+          throw new Error("raw boundary detail");
+        }
+        return {
+          realpath: ref.path,
+          device: "1",
+          inode: "2",
+          size: 3,
+          mtimeMs: 4,
+        };
+      },
+      load: async () => {
+        loadCalls += 1;
+        throw new Error("catalog must not load transcript");
+      },
+    };
+    const service = new WorkspaceCatalogService({
+      ompSource: { list: async () => [] },
+      orcaSource: { list: async () => [] },
+      adapters: new AdapterRegistry([foreignAdapter]),
+      adoptionStore: { readFinal: async () => null },
+    });
+
+    const result = await service.scan();
+
+    expect(fingerprinted.sort()).toEqual(["blocked", "valid"]);
+    expect(loadCalls).toBe(0);
+    expect(result.sessions.find(session => session.nativeSessionId === "blocked")).toMatchObject({
+      sourcePath: "/outside/blocked.jsonl",
+      adoption: {
+        state: "unsupported",
+        code: "source_unreadable",
+        reason: "Foreign source failed boundary validation",
+      },
+    });
+    expect(result.sessions.find(session => session.nativeSessionId === "valid")).toMatchObject({
+      sourcePath: "/foreign/valid.jsonl",
+      adoption: { state: "importable", adapterId: "codex" },
+    });
+    expect(JSON.stringify(result)).not.toContain("raw boundary detail");
+  });
+
+  test("does not resolve an adoption record through duplicate OMP IDs", async () => {
+    const record = adoptionRecord("codex", "native-1", "duplicate");
+    const service = new WorkspaceCatalogService({
+      ompSource: {
+        list: async () => [
+          omp("duplicate", "First"),
+          { ...omp("duplicate", "Second"), sessionPath: "/omp/other.jsonl" },
+        ],
+      },
+      orcaSource: { list: async () => [] },
+      adapters: new AdapterRegistry([
+        adapter("codex", [
+          {
+            sessionFormat: "codex",
+            nativeSessionId: "native-1",
+            path: "/foreign/native-1.jsonl",
+            cwd: "/foreign/cwd",
+          },
+        ]),
+      ]),
+      adoptionStore: { readFinal: async () => record },
+    });
+
+    const result = await service.scan();
+
+    expect(
+      result.sessions.some(session => session.adoption.state === "adopted"),
+    ).toBe(false);
+    expect(
+      result.sessions.find(session => session.catalogSource === "foreign-store")?.adoption,
+    ).toEqual({
+      state: "broken",
+      reason: "Adopted OMP session duplicate is unavailable",
+    });
+  });
+
+  test("includes durable handoff failure notices in each workspace scan", async () => {
+    const service = new WorkspaceCatalogService({
+      ompSource: { list: async () => [] },
+      orcaSource: { list: async () => [] },
+      adapters: new AdapterRegistry(),
+      handoffResults: {
+        list: async () => [
+          {
+            source: "handoff:nonce",
+            reason: "Handoff target_not_ready. Recovery: omp --resume full-id. Result: /safe/result",
+          },
+        ],
+      },
+    });
+
+    const result = await service.scan();
+
+    expect(result.warnings).toEqual([
+      {
+        source: "handoff:nonce",
+        reason: "Handoff target_not_ready. Recovery: omp --resume full-id. Result: /safe/result",
+      },
+    ]);
   });
 });

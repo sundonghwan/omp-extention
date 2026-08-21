@@ -61,3 +61,41 @@ test("maps every listAll metadata row into an OMP workspace session", async () =
   ]);
   expect(listCalls).toBe(1);
 });
+
+test("groups duplicate full IDs into one conflicted non-actionable row", async () => {
+  const source = new OmpSessionSource(async () =>
+    [
+      {
+        id: "duplicate-id",
+        path: "/tmp/first.jsonl",
+        cwd: "/work/first",
+        title: "First",
+        modified: new Date(2_000),
+        created: new Date(500),
+        status: "complete",
+      },
+      {
+        id: "duplicate-id",
+        path: "/tmp/second.jsonl",
+        cwd: "/work/second",
+        title: "Second",
+        modified: new Date(3_000),
+        created: new Date(1_500),
+        status: "complete",
+      },
+    ] as never[],
+  );
+
+  const sessions = await source.list();
+
+  expect(sessions).toHaveLength(1);
+  expect(sessions[0]).toMatchObject({
+    key: "omp:duplicate-id",
+    ompSessionId: "duplicate-id",
+    adoption: {
+      state: "broken",
+      reason: "Duplicate OMP session ID maps to multiple session files",
+    },
+  });
+  expect(sessions[0]?.sessionPath).toBeUndefined();
+});

@@ -43,6 +43,8 @@ import {
 import { WorkspaceCatalogService } from "./catalog/workspace-catalog";
 import type { WorkspaceSession } from "./catalog/types";
 import {
+  handoffResultPath,
+  listHandoffResultWarnings,
   prepareOrcaHandoff,
   type HandoffInputLease,
   type HandoffPreparationInput,
@@ -66,7 +68,7 @@ const sessionsAdoptHandler = createSessionsAdoptHandler({
       if (
         session.adoption.state !== "importable" ||
         session.nativeSessionId === undefined ||
-        session.sessionPath === undefined
+        session.sourcePath === undefined
       ) {
         throw new Error("Selected session is not a validated foreign source");
       }
@@ -77,7 +79,7 @@ const sessionsAdoptHandler = createSessionsAdoptHandler({
           ref: {
             sessionFormat: session.sessionFormat,
             nativeSessionId: session.nativeSessionId,
-            path: session.sessionPath,
+            path: session.sourcePath,
             cwd: session.cwd,
             title: session.title,
             ...(session.createdAt === undefined ? {} : { createdAt: session.createdAt }),
@@ -210,7 +212,14 @@ async function workspaceCatalog(ctx: ExtensionCommandContext): Promise<Workspace
     ompSource: new OmpSessionSource(),
     orcaSource: new OrcaRuntimeSource(orcaClient, capabilityRegistry),
     adapters: foreignAdapterRegistry,
-    ...(stateDir.available ? { adoptionStore: new AdoptionStore(stateDir.path) } : {}),
+    ...(stateDir.available
+      ? {
+          adoptionStore: new AdoptionStore(stateDir.path),
+          handoffResults: {
+            list: () => listHandoffResultWarnings(stateDir.path),
+          },
+        }
+      : {}),
   });
   if (stateDir.available) return service;
   return {
@@ -261,7 +270,14 @@ const extension: ExtensionFactory = (pi) => {
     adopt: sessionsAdoptHandler,
     orca: createSessionsOrcaHandoffHandler({
       async prepare(session, ctx) {
-        return prepareOrcaHandoff(await selectedHandoffInput(session, ctx, inputLease));
+        const prepared = await prepareOrcaHandoff(
+          await selectedHandoffInput(session, ctx, inputLease),
+        );
+        return {
+          requestPath: prepared.requestPath,
+          resultPath: handoffResultPath(prepared.requestPath),
+          recoveryCommand: `omp --resume ${prepared.request.sessionId}`,
+        };
       },
     }),
     standalone: createSessionsStandaloneHandoffHandler({

@@ -239,4 +239,40 @@ describe("workspace commands", () => {
     expect(handoffs).toBe(0);
     expect(notifications).toEqual(["native_id_missing: No stable native transcript ID"]);
   });
+
+  test("workspace open dispatch rejects a foreign source path before switchSession", async () => {
+    const foreign = row({
+      key: "foreign",
+      catalogSource: "foreign-store",
+      sessionFormat: "codex",
+      sourcePath: "/foreign/native.jsonl",
+      sessionPath: "/foreign/native.jsonl",
+      adoption: { state: "importable", adapterId: "codex" },
+    });
+    const notifications: string[] = [];
+    let switchCalls = 0;
+    const ctx = context(
+      { type: "session", action: { type: "open", session: foreign } },
+      notifications,
+    ) as unknown as {
+      switchSession: ExtensionCommandContext["switchSession"];
+    };
+    ctx.switchSession = async () => {
+      switchCalls += 1;
+      return { cancelled: false };
+    };
+    const openWorkspace = createOpenWorkspace({} as ExtensionAPI, {
+      capabilities: sessionsRegistry(),
+      catalog: { scan: async () => ({ sessions: [foreign], warnings: [] }) },
+      orca: { switchTerminal: async () => undefined },
+    });
+
+    await openWorkspace({
+      ctx: ctx as unknown as ExtensionCommandContext,
+      initialTab: "sessions",
+    });
+
+    expect(switchCalls).toBe(0);
+    expect(notifications).toEqual(["Selected session cannot be opened directly"]);
+  });
 });
