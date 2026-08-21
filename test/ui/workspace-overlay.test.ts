@@ -57,6 +57,16 @@ describe("WorkspaceOverlay", () => {
     expect(view.render(100).join("\n")).toContain("Runtime session");
   });
 
+  test("switches tabs for normalized Kitty Tab and Shift-Tab sequences", () => {
+    const view = overlay([]);
+
+    view.handleInput("\x1b[9u");
+    expect(view.activeTab).toBe("accounts");
+
+    view.handleInput("\x1b[9;2u");
+    expect(view.activeTab).toBe("sessions");
+  });
+
   test("keeps Sessions search state isolated while visiting Accounts", () => {
     const view = overlay([]);
     for (const character of "runtime") view.handleInput(character);

@@ -97,8 +97,8 @@ export class WorkspaceOverlay implements Component {
       return;
     }
     if (
-      data === "\t" ||
-      data === "\x1b[Z" ||
+      matchesKey(data, "tab") ||
+      matchesKey(data, "shift+tab") ||
       matchesKey(data, "left") ||
       matchesKey(data, "right")
     ) {

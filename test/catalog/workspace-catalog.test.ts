@@ -176,6 +176,49 @@ describe("WorkspaceCatalogService", () => {
     });
   });
 
+  test("keeps one distinct live handle actionable across duplicate exact-identity rows", async () => {
+    const identity = makeSourceIdentity("codex", "native-1");
+    const service = new WorkspaceCatalogService({
+      ompSource: { list: async () => [] },
+      orcaSource: {
+        list: async () => [
+          orca({
+            key: identity.sourceKey,
+            nativeSessionId: "native-1",
+          }),
+          orca({
+            key: identity.sourceKey,
+            nativeSessionId: "native-1",
+            orca: {
+              worktreeId: "worktree",
+              worktreePath: "/work/project",
+              live: false,
+            },
+          }),
+        ],
+      },
+      adapters: new AdapterRegistry([
+        adapter("codex", [
+          {
+            sessionFormat: "codex",
+            nativeSessionId: "native-1",
+            path: "/foreign/native-1.jsonl",
+            cwd: "/foreign/cwd",
+          },
+        ]),
+      ]),
+      adoptionStore: { readFinal: async () => null },
+    });
+
+    const result = await service.scan();
+
+    expect(result.sessions).toHaveLength(1);
+    expect(result.sessions[0]).toMatchObject({
+      adoption: { state: "importable", adapterId: "codex" },
+      orca: { terminalHandle: "fresh-handle", live: true },
+    });
+  });
+
   test("replaces an adopted external identity with one OMP row carrying provenance", async () => {
     const record = adoptionRecord("codex", "native-1", "omp-adopted");
     const service = new WorkspaceCatalogService({
@@ -202,6 +245,42 @@ describe("WorkspaceCatalogService", () => {
       catalogSource: "omp",
       ompSessionId: "omp-adopted",
       adoption: { state: "adopted", ompSessionId: "omp-adopted", sourceFormat: "codex" },
+    });
+  });
+
+  test("does not mark an adopted target broken when the OMP listing failed", async () => {
+    const record = adoptionRecord("codex", "native-1", "omp-adopted");
+    const service = new WorkspaceCatalogService({
+      ompSource: {
+        list: async () => {
+          throw new Error("temporary OMP listing failure");
+        },
+      },
+      orcaSource: { list: async () => [] },
+      adapters: new AdapterRegistry([
+        adapter("codex", [
+          {
+            sessionFormat: "codex",
+            nativeSessionId: "native-1",
+            path: "/foreign/native-1.jsonl",
+            cwd: "/foreign/cwd",
+          },
+        ]),
+      ]),
+      adoptionStore: { readFinal: async () => record },
+    });
+
+    const result = await service.scan();
+
+    expect(result.warnings).toContainEqual({
+      source: "omp",
+      reason: "Source scan failed",
+    });
+    expect(result.sessions).toHaveLength(1);
+    expect(result.sessions[0]?.adoption).toEqual({
+      state: "adopted",
+      ompSessionId: "omp-adopted",
+      sourceFormat: "codex",
     });
   });
 

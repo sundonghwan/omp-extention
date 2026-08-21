@@ -140,6 +140,29 @@ function adoptedOmpSession(
     ...(external.orca === undefined ? {} : { orca: external.orca }),
   };
 }
+function unresolvedAdoptedSession(
+  session: WorkspaceSession,
+  record: AdoptionRecordV1,
+): WorkspaceSession {
+  if (
+    session.adoption.state === "unsupported" &&
+    session.adoption.code === "orca_terminal_unavailable"
+  ) {
+    return session;
+  }
+  const unresolved = { ...session };
+  delete unresolved.sessionPath;
+  return {
+    ...unresolved,
+    ompSessionId: record.ompSessionId,
+    adoption: {
+      state: "adopted",
+      ompSessionId: record.ompSessionId,
+      sourceFormat: record.sessionFormat,
+    },
+  };
+}
+
 
 function brokenAdoption(session: WorkspaceSession, record: AdoptionRecordV1): WorkspaceSession {
   return {
@@ -180,6 +203,7 @@ export class WorkspaceCatalogService {
     signal?.throwIfAborted();
     const warnings: CatalogScan["warnings"] = [];
     let ompSessions: WorkspaceSession[] = [];
+    let ompSourceAvailable = false;
     let orcaSessions: WorkspaceSession[] = [];
     const foreignSessions: WorkspaceSession[] = [];
     for (let index = 0; index < settled.length; index += 1) {
@@ -189,9 +213,14 @@ export class WorkspaceCatalogService {
         warnings.push({ source: task.source, reason: SOURCE_FAILURE_REASON });
         continue;
       }
-      if (task.source === "omp") ompSessions = result.value;
-      else if (task.source === "orca") orcaSessions = result.value;
-      else foreignSessions.push(...result.value);
+      if (task.source === "omp") {
+        ompSessions = result.value;
+        ompSourceAvailable = true;
+      } else if (task.source === "orca") {
+        orcaSessions = result.value;
+      } else {
+        foreignSessions.push(...result.value);
+      }
     }
 
     const stable = new Map<string, StableExternal>();
@@ -203,29 +232,40 @@ export class WorkspaceCatalogService {
     }
 
     const ephemeralOrca: WorkspaceSession[] = [];
-    const orcaIdentityCounts = new Map<string, number>();
+    const exactOrcaByIdentity = new Map<string, StableExternal[]>();
     for (const session of orcaSessions) {
       const projected = stableOrcaSession(session, this.#dependencies.adapters);
       if (projected === undefined) {
         ephemeralOrca.push(session);
         continue;
       }
-      const sourceKey = projected.identity.sourceKey;
-      const count = (orcaIdentityCounts.get(sourceKey) ?? 0) + 1;
-      orcaIdentityCounts.set(sourceKey, count);
+      const matches = exactOrcaByIdentity.get(projected.identity.sourceKey);
+      if (matches === undefined) {
+        exactOrcaByIdentity.set(projected.identity.sourceKey, [projected]);
+      } else {
+        matches.push(projected);
+      }
+    }
+    for (const [sourceKey, matches] of exactOrcaByIdentity) {
+      const first = matches[0]!;
       const existing = stable.get(sourceKey);
-      stable.set(
-        sourceKey,
-        existing === undefined
-          ? projected
-          : {
-              identity: existing.identity,
-              session:
-                count === 1
-                  ? mergeExactOrca(existing.session, projected.session)
-                  : ambiguousExactOrca(existing.session),
-            },
-      );
+      const base = existing?.session ?? first.session;
+      const liveByHandle = new Map<string, StableExternal>();
+      for (const match of matches) {
+        const handle = match.session.orca?.terminalHandle?.trim();
+        if (match.session.orca?.live === true && handle) {
+          liveByHandle.set(handle, match);
+        }
+      }
+      const liveMatches = [...liveByHandle.values()];
+      const session =
+        liveMatches.length > 1
+          ? ambiguousExactOrca(mergeExactOrca(base, first.session))
+          : mergeExactOrca(base, liveMatches[0]?.session ?? first.session);
+      stable.set(sourceKey, {
+        identity: existing?.identity ?? first.identity,
+        session,
+      });
     }
 
     const stableRows = [...stable.values()];
@@ -259,12 +299,17 @@ export class WorkspaceCatalogService {
       }
       const ompSession = ompById.get(adoption.value.ompSessionId);
       if (ompSession === undefined) {
-        externalRows.push(brokenAdoption(row.session, adoption.value));
+        externalRows.push(
+          ompSourceAvailable
+            ? brokenAdoption(row.session, adoption.value)
+            : unresolvedAdoptedSession(row.session, adoption.value),
+        );
         continue;
       }
-      if (!adoptedOmpById.has(ompSession.ompSessionId!)) {
+      const adoptedId = adoption.value.ompSessionId;
+      if (!adoptedOmpById.has(adoptedId)) {
         adoptedOmpById.set(
-          ompSession.ompSessionId!,
+          adoptedId,
           adoptedOmpSession(ompSession, row.session, adoption.value),
         );
       }
