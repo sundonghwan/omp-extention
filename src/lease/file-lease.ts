@@ -339,7 +339,7 @@ async function removeMatchingNonce(
 
 export class FileLease {
   readonly #path: string;
-  readonly #record: FileLeaseRecord;
+  #record: FileLeaseRecord;
   readonly #dependencies: FileLeaseDependencies;
 
   private constructor(
@@ -456,6 +456,28 @@ export class FileLease {
     }
 
     return { acquired: false, reason: "lease acquisition did not stabilize" };
+  }
+
+  async heartbeat(heartbeatAt = Date.now()): Promise<boolean> {
+    if (!Number.isFinite(heartbeatAt)) return false;
+
+    const guard = await acquireRemovalGuard(this.#path, this.#dependencies);
+    if (!guard) return false;
+    try {
+      const current = await storeFor(this.#path, this.#dependencies).read();
+      if (!current.ok || current.value?.nonce !== this.#record.nonce) return false;
+
+      const updated: FileLeaseRecord = {
+        ...current.value,
+        heartbeatAt,
+      };
+      const written = await storeFor(this.#path, this.#dependencies).write(updated);
+      if (!written.ok) return false;
+      this.#record = updated;
+      return true;
+    } finally {
+      await releaseRemovalGuard(guard);
+    }
   }
 
   async release(): Promise<boolean> {
