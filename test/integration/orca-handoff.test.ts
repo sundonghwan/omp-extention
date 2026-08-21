@@ -3,6 +3,9 @@ import { mkdir, mkdtemp, realpath, rm, unlink, writeFile } from "node:fs/promise
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent";
+import { buildSessionContext } from "@oh-my-pi/pi-coding-agent/session/session-context";
+import type { AgentMessage } from "@oh-my-pi/pi-agent-core";
+import { InputLeaseController } from "../../src/lease/input-lease";
 import {
   executeOrcaHandoff,
   runHandoffHelper,
@@ -63,7 +66,60 @@ async function durableFixture(root: string): Promise<DurableFixture> {
   const sessionDir = join(root, "agent", "sessions", "handoff-fixture");
   await Promise.all([mkdir(cwd, { recursive: true }), mkdir(sessionDir, { recursive: true })]);
   const manager = SessionManager.create(cwd, sessionDir);
-  manager.appendMessage({ role: "user", content: "durable handoff leaf", timestamp: 1_777_777_777_777 });
+  manager.appendMessage({
+    role: "user",
+    content: "continuity-user-turn",
+    timestamp: 1_777_777_777_777,
+  });
+  manager.appendMessage({
+    role: "assistant",
+    content: [
+      {
+        type: "toolCall",
+        id: "continuity-call",
+        name: "read",
+        arguments: { path: "/tmp/continuity" },
+      },
+    ],
+    api: "openai-responses",
+    provider: "openai-codex",
+    model: "gpt-5.6",
+    usage: {
+      input: 1,
+      output: 1,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 2,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+    stopReason: "toolUse",
+    timestamp: 1_777_777_777_778,
+  });
+  manager.appendMessage({
+    role: "toolResult",
+    toolCallId: "continuity-call",
+    toolName: "read",
+    content: [{ type: "text", text: "continuity-tool-result" }],
+    isError: false,
+    timestamp: 1_777_777_777_779,
+  });
+  manager.appendMessage({
+    role: "assistant",
+    content: [{ type: "text", text: "continuity-assistant-complete" }],
+    api: "openai-responses",
+    provider: "openai-codex",
+    model: "gpt-5.6",
+    usage: {
+      input: 1,
+      output: 1,
+      cacheRead: 0,
+      cacheWrite: 0,
+      totalTokens: 2,
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+    },
+    stopReason: "stop",
+    timestamp: 1_777_777_777_780,
+  });
   await manager.ensureOnDisk();
   await manager.flush();
   const sessionPath = manager.getSessionFile();
@@ -76,6 +132,48 @@ async function durableFixture(root: string): Promise<DurableFixture> {
   };
   await manager.close();
   return fixture;
+}
+
+async function captureNextProviderContext(sessionPath: string): Promise<AgentMessage[]> {
+  const resumed = await SessionManager.open(sessionPath, undefined, undefined, {
+    suppressBreadcrumb: true,
+  });
+  try {
+    const context = buildSessionContext(resumed.getEntries(), resumed.getLeafId());
+    return structuredClone(context.messages);
+  } finally {
+    await resumed.close();
+  }
+}
+
+function expectCompletedContext(messages: readonly AgentMessage[]): void {
+  expect(messages.map(message => message.role)).toEqual([
+    "user",
+    "assistant",
+    "toolResult",
+    "assistant",
+  ]);
+  expect(messages[0]).toMatchObject({ role: "user", content: "continuity-user-turn" });
+  expect(messages[1]).toMatchObject({
+    role: "assistant",
+    content: [
+      expect.objectContaining({
+        type: "toolCall",
+        id: "continuity-call",
+        name: "read",
+      }),
+    ],
+  });
+  expect(messages[2]).toMatchObject({
+    role: "toolResult",
+    toolCallId: "continuity-call",
+    toolName: "read",
+    content: [expect.objectContaining({ type: "text", text: "continuity-tool-result" })],
+  });
+  expect(messages[3]).toMatchObject({
+    role: "assistant",
+    content: [expect.objectContaining({ type: "text", text: "continuity-assistant-complete" })],
+  });
 }
 
 function request(
@@ -174,6 +272,7 @@ test("standalone to Orca creates no terminal until source exit, lease release, a
       completedAt: 1_200,
       nonce: value.nonce,
     });
+    expectCompletedContext(await captureNextProviderContext(fixture.sessionPath));
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -232,7 +331,36 @@ test("Orca to standalone helper consumes its request only after quiescence and v
       completedAt: 1_200,
       nonce: value.nonce,
     });
+    expectCompletedContext(await captureNextProviderContext(fixture.sessionPath));
   } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("blocked InputLeaseController retries and acquires after the original owner shuts down", async () => {
+  const root = await mkdtemp(join(tmpdir(), "omp-input-lease-integration-"));
+  const timers = {
+    setInterval: () => Symbol("heartbeat"),
+    clearTimer: () => undefined,
+  };
+  const owner = new InputLeaseController({ stateDir: root, timers });
+  const blocked = new InputLeaseController({ stateDir: root, timers });
+  const sessionId = "0198cf0e-9d66-7000-8000-000000000088";
+
+  try {
+    await owner.start(sessionId);
+    await blocked.start(sessionId);
+    expect(await blocked.beforeInput(sessionId)).toEqual({ handled: true });
+
+    await owner.shutdown();
+    expect(await blocked.beforeInput(sessionId)).toEqual({});
+    expect(await exists(blocked.getLeasePath(sessionId))).toBe(true);
+
+    await blocked.shutdown();
+    expect(await exists(blocked.getLeasePath(sessionId))).toBe(false);
+  } finally {
+    await owner.shutdown();
+    await blocked.shutdown();
     await rm(root, { recursive: true, force: true });
   }
 });
