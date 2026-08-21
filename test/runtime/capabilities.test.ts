@@ -139,6 +139,7 @@ describe("capability inspection", () => {
 
   test("loads subpath capabilities and records real registry availability", async () => {
     let invocations = 0;
+    const registeredCommands: string[] = [];
     const untouched = () => {
       invocations += 1;
     };
@@ -156,12 +157,16 @@ describe("capability inspection", () => {
       pi: {
         SessionManager: SessionManagerShape,
       },
+      registerCommand: (name: string) => {
+        registeredCommands.push(name);
+      },
     } as unknown as Parameters<typeof extension>[0];
 
     await extension(api);
 
     expect(capabilityRegistry.require("sessions")).toEqual({ available: true });
     expect(capabilityRegistry.require("accounts")).toEqual({ available: true });
+    expect(registeredCommands).toEqual(["sessions"]);
     expect(invocations).toBe(0);
   });
 });

@@ -1,6 +1,7 @@
 import type { ExtensionAPI, ExtensionFactory } from "@oh-my-pi/pi-coding-agent";
 import { credentialPinHash } from "@oh-my-pi/pi-coding-agent/session/credential-pin";
 import { createForeignSessionStore } from "@oh-my-pi/pi-coding-agent/session/foreign-session-import";
+import { registerSessionsCommand } from "./commands/sessions";
 import {
   CapabilityRegistry,
   probeStaticCapabilities,
@@ -30,6 +31,7 @@ function staticSurface(pi: ExtensionAPI): StaticCapabilitySurface {
 
 const extension: ExtensionFactory = (pi) => {
   capabilityRegistry.recordStatic(probeStaticCapabilities(staticSurface(pi)));
+  registerSessionsCommand(pi, capabilityRegistry);
 };
 
 export default extension;

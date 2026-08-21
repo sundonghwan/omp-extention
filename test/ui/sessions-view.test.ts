@@ -1,0 +1,78 @@
+import { describe, expect, test } from "bun:test";
+import type { WorkspaceSession } from "../../src/catalog/types";
+import { type SessionsAction, SessionsView } from "../../src/ui/sessions-view";
+
+const NOW = Date.UTC(2026, 7, 21, 12, 0, 0);
+
+function session(
+  key: string,
+  title: string,
+  cwd: string,
+  updatedAt: number | undefined,
+): WorkspaceSession {
+  return {
+    key,
+    catalogSource: "omp",
+    sessionFormat: "omp",
+    ownerAgent: "omp",
+    nativeSessionId: key,
+    ompSessionId: key,
+    ...(updatedAt === undefined ? {} : { updatedAt }),
+    title,
+    cwd,
+    lifecycle: "complete",
+    adoption: { state: "native" },
+  };
+}
+
+const runtime = session("runtime", "Runtime", "/work/korail", NOW - 5 * 60_000);
+const signals = session("signals", "Signals", "/work/signals", undefined);
+
+describe("SessionsView", () => {
+  test("typing updates the query and filters through workspace-session ranking", () => {
+    const view = new SessionsView([signals, runtime], () => undefined, { now: () => NOW });
+
+    for (const character of "korail") {
+      view.handleInput(character);
+    }
+
+    expect(view.query).toBe("korail");
+    expect(view.selectedSession).toBe(runtime);
+    expect(view.render(100).join("\n")).not.toContain("Signals");
+  });
+
+  test("Down changes selection and Enter opens the selected session", () => {
+    const actions: SessionsAction[] = [];
+    const view = new SessionsView([runtime, signals], action => actions.push(action), {
+      now: () => NOW,
+    });
+
+    view.handleInput("\x1b[B");
+    expect(view.selectedSession).toBe(signals);
+    view.handleInput("\r");
+
+    expect(actions).toEqual([{ type: "open", session: signals }]);
+  });
+
+  test("Escape returns cancel", () => {
+    const actions: SessionsAction[] = [];
+    const view = new SessionsView([runtime], action => actions.push(action), { now: () => NOW });
+
+    view.handleInput("\x1b");
+
+    expect(actions).toEqual([{ type: "cancel" }]);
+  });
+
+  test("renders every visible session title, CWD, and relative activity", () => {
+    const view = new SessionsView([runtime, signals], () => undefined, { now: () => NOW });
+
+    const rendered = view.render(120).join("\n");
+
+    expect(rendered).toContain("Runtime");
+    expect(rendered).toContain("/work/korail");
+    expect(rendered).toContain("5 minutes ago");
+    expect(rendered).toContain("Signals");
+    expect(rendered).toContain("/work/signals");
+    expect(rendered).toContain("time unknown");
+  });
+});
