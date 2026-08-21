@@ -60,6 +60,57 @@ function externalSession(info: ForeignSessionInfo): ExternalSession {
   };
 }
 
+function validateJsonRecord(record: string, line: number, complete: boolean): void {
+  let value: unknown;
+  try {
+    value = JSON.parse(record);
+  } catch (error) {
+    if (!complete) return;
+    throw new Error(`Foreign session has a malformed complete JSONL record at line ${line}`, {
+      cause: error,
+    });
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error(`Foreign session JSONL record at line ${line} is not an object`);
+  }
+}
+
+async function validateForeignJsonl(canonicalPath: string): Promise<void> {
+  const handle = await open(canonicalPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+  const decoder = new TextDecoder();
+  const fragments: string[] = [];
+  let line = 1;
+
+  const consume = (text: string): void => {
+    let start = 0;
+    for (;;) {
+      const newline = text.indexOf("\n", start);
+      if (newline < 0) {
+        if (start < text.length) fragments.push(text.slice(start));
+        return;
+      }
+      fragments.push(text.slice(start, newline));
+      validateJsonRecord(fragments.join(""), line, true);
+      fragments.length = 0;
+      line += 1;
+      start = newline + 1;
+    }
+  };
+
+  try {
+    const stream = handle.createReadStream({ autoClose: false });
+    for await (const chunk of stream) {
+      consume(decoder.decode(chunk as Uint8Array, { stream: true }));
+    }
+    consume(decoder.decode());
+    if (fragments.length > 0) {
+      validateJsonRecord(fragments.join(""), line, false);
+    }
+  } finally {
+    await handle.close();
+  }
+}
+
 export class ForeignStoreAdapter implements ForeignSessionAdapter {
   readonly version = 1;
   readonly #root: string;
@@ -91,10 +142,13 @@ export class ForeignStoreAdapter implements ForeignSessionAdapter {
   async load(ref: ExternalSessionRef, signal?: AbortSignal): Promise<SessionManager> {
     throwIfAborted(signal);
     const before = await this.fingerprint(ref);
+    const canonicalRef: ExternalSessionRef = { ...ref, path: before.realpath };
     throwIfAborted(signal);
-    const manager = await this.#store.load(foreignInfo(this.sessionFormat, ref));
+    await validateForeignJsonl(canonicalRef.path);
     throwIfAborted(signal);
-    const after = await this.fingerprint(ref);
+    const manager = await this.#store.load(foreignInfo(this.sessionFormat, canonicalRef));
+    throwIfAborted(signal);
+    const after = await this.fingerprint(canonicalRef);
     if (!fingerprintsEqual(before, after)) {
       throw new ForeignSourceChangedError();
     }
@@ -133,14 +187,23 @@ export class ForeignStoreAdapter implements ForeignSessionAdapter {
       throw new Error("Foreign session source escapes the canonical store root");
     }
 
+    let canonicalMetadata;
+    try {
+      canonicalMetadata = await lstat(canonicalPath);
+    } catch (error) {
+      throw new Error("Canonical foreign session source cannot be inspected", { cause: error });
+    }
+
     let handle;
     try {
-      handle = await open(ref.path, constants.O_RDONLY | constants.O_NOFOLLOW);
+      handle = await open(canonicalPath, constants.O_RDONLY | constants.O_NOFOLLOW);
       const opened = await handle.stat();
-      if (!opened.isFile()) throw new Error("Foreign session source must be a regular file");
+      if (!opened.isFile() || canonicalMetadata.isSymbolicLink() || !canonicalMetadata.isFile()) {
+        throw new Error("Foreign session source must be a regular file");
+      }
       if (opened.uid !== uid) throw new Error("Foreign session source owner mismatch");
-      if (opened.dev !== pathMetadata.dev || opened.ino !== pathMetadata.ino) {
-        throw new Error("Foreign session source changed while it was opened");
+      if (opened.dev !== canonicalMetadata.dev || opened.ino !== canonicalMetadata.ino) {
+        throw new Error("Canonical foreign session source changed while it was opened");
       }
       if (opened.size > this.#maxBytes) {
         throw new Error("Foreign session source exceeds the one GiB size limit");
