@@ -2,10 +2,12 @@ import { describe, expect, test } from "bun:test";
 import type {
   ExtensionAPI,
   ExtensionCommandContext,
+  ExtensionContext,
   RegisteredCommand,
 } from "@oh-my-pi/pi-coding-agent";
 import extension from "../../src/index";
 import type { WorkspaceSession } from "../../src/catalog/types";
+import { registerAccountLifecycle } from "../../src/commands/account";
 import {
   createSessionsAdoptHandler,
   createSessionsOrcaHandoffHandler,
@@ -145,6 +147,50 @@ describe("/sessions command", () => {
         type: "error",
       },
     ]);
+  });
+
+  test("plain session lifecycle inspection cannot poison command-only sessions capabilities", async () => {
+    const events: string[] = [];
+    const notifications: Array<{ message: string; type: string | undefined }> = [];
+    const registry = availableRegistry();
+    registry.recordStatic({
+      sessions: { available: true },
+      accounts: { available: true },
+    });
+    let sessionStart:
+      | ((event: unknown, ctx: ExtensionContext) => Promise<void> | void)
+      | undefined;
+    const lifecycleApi = {
+      appendEntry: () => undefined,
+      on: (event: string, handler: (event: unknown, ctx: ExtensionContext) => Promise<void> | void) => {
+        if (event === "session_start") sessionStart = handler;
+      },
+    } as unknown as ExtensionAPI;
+    registerAccountLifecycle(lifecycleApi, registry);
+    if (sessionStart === undefined) throw new Error("session_start handler was not registered");
+
+    await sessionStart({}, {
+      modelRegistry: {
+        authStorage: {
+          getCredentialOrigin: () => ({ kind: "oauth" }),
+          listOAuthAccounts: () => [],
+          pinSessionOAuthAccount: () => true,
+          releaseSessionCredentialForReselection: () => true,
+        },
+      },
+      sessionManager: {
+        getBranch: () => [],
+        getSessionId: () => "session-lifecycle",
+      },
+      ui: { notify: () => undefined },
+    } as unknown as ExtensionContext);
+
+    const handler = captureHandler(registry, events);
+    await handler("", commandContext({ type: "cancel" }, events, notifications));
+
+    expect(events).toEqual(["list", "custom"]);
+    expect(notifications).toEqual([]);
+    expect(registry.require("sessions")).toEqual({ available: true });
   });
 
   test("waits for idle then switches the selected exact session path once", async () => {

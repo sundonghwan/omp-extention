@@ -53,22 +53,21 @@ describe("capability inspection", () => {
       accounts: { available: true },
     });
 
-    registry.inspectRuntime(
-      {},
-      {
-        switchSession: untouched,
-        waitForIdle: untouched,
-        shutdown: untouched,
-        modelRegistry: {
-          authStorage: {
-            getCredentialOrigin: untouched,
-            listOAuthAccounts: untouched,
-            pinSessionOAuthAccount: untouched,
-            releaseSessionCredentialForReselection: untouched,
-          },
+    const runtime = {
+      switchSession: untouched,
+      waitForIdle: untouched,
+      shutdown: untouched,
+      modelRegistry: {
+        authStorage: {
+          getCredentialOrigin: untouched,
+          listOAuthAccounts: untouched,
+          pinSessionOAuthAccount: untouched,
+          releaseSessionCredentialForReselection: untouched,
         },
       },
-    );
+    };
+    registry.inspectSessionCommand(runtime);
+    registry.inspectAccounts(runtime);
 
     expect(registry.require("sessions")).toEqual({ available: true });
     expect(registry.require("accounts")).toEqual({ available: true });
@@ -82,7 +81,8 @@ describe("capability inspection", () => {
       accounts: { available: true },
     });
 
-    registry.inspectRuntime({}, {});
+    registry.inspectSessionCommand({});
+    registry.inspectAccounts({});
 
     expect(registry.require("sessions")).toEqual({
       available: false,
@@ -103,20 +103,19 @@ describe("capability inspection", () => {
       accounts: { available: true },
     });
 
-    registry.inspectRuntime(
-      {},
-      {
-        switchSession: available,
-        shutdown: available,
-        modelRegistry: {
-          authStorage: {
-            getCredentialOrigin: available,
-            listOAuthAccounts: available,
-            pinSessionOAuthAccount: available,
-          },
+    const runtime = {
+      switchSession: available,
+      shutdown: available,
+      modelRegistry: {
+        authStorage: {
+          getCredentialOrigin: available,
+          listOAuthAccounts: available,
+          pinSessionOAuthAccount: available,
         },
       },
-    );
+    };
+    registry.inspectSessionCommand(runtime);
+    registry.inspectAccounts(runtime);
 
     expect(registry.require("sessions")).toEqual({
       available: false,
@@ -160,13 +159,14 @@ describe("capability inspection", () => {
       registerCommand: (name: string) => {
         registeredCommands.push(name);
       },
+      on: () => undefined,
     } as unknown as Parameters<typeof extension>[0];
 
     await extension(api);
 
     expect(capabilityRegistry.require("sessions")).toEqual({ available: true });
     expect(capabilityRegistry.require("accounts")).toEqual({ available: true });
-    expect(registeredCommands).toEqual(["sessions"]);
+    expect(registeredCommands).toEqual(["workspace", "sessions", "account"]);
     expect(invocations).toBe(0);
   });
 });

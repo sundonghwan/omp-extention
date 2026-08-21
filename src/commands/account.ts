@@ -18,17 +18,10 @@ import {
 } from "../ui/accounts-view";
 
 function inspectAccountCapability(
-  pi: ExtensionAPI,
   capabilities: CapabilityRegistry,
   ctx: ExtensionContext,
 ): boolean {
-  if (!capabilities.require("accounts").available) {
-    return false;
-  }
-  capabilities.inspectRuntime(
-    pi as unknown as Record<string, unknown>,
-    ctx as unknown as Record<string, unknown>,
-  );
+  capabilities.inspectAccounts(ctx as unknown as Record<string, unknown>);
   return capabilities.require("accounts").available;
 }
 
@@ -64,11 +57,7 @@ export function prepareWorkspaceAccounts(
   capabilities: CapabilityRegistry,
   ctx: ExtensionCommandContext,
 ): PreparedWorkspaceAccounts {
-  if (!capabilities.require("accounts").available) {
-    const capability = capabilities.require("accounts");
-    return unavailableAccounts(capability.available ? "Accounts unavailable" : capability.reason);
-  }
-  if (!inspectAccountCapability(pi, capabilities, ctx)) {
+  if (!inspectAccountCapability(capabilities, ctx)) {
     const capability = capabilities.require("accounts");
     return unavailableAccounts(capability.available ? "Accounts unavailable" : capability.reason);
   }
@@ -154,7 +143,7 @@ export function registerAccountLifecycle(
   capabilities: CapabilityRegistry,
 ): void {
   const restore = (_event: unknown, ctx: ExtensionContext): void => {
-    if (!inspectAccountCapability(pi, capabilities, ctx)) {
+    if (!inspectAccountCapability(capabilities, ctx)) {
       return;
     }
 

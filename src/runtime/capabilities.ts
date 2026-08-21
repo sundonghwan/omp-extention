@@ -98,22 +98,23 @@ export class CapabilityRegistry {
     this.#report.accounts = report.accounts;
   }
 
-  inspectRuntime(_pi: Record<string, unknown>, ctx: Record<string, unknown>): void {
-    if (this.#report.sessions.available) {
-      const missingRuntimeMethods = [
-        typeof ctx.switchSession === "function" ? undefined : "switchSession",
-        typeof ctx.waitForIdle === "function" ? undefined : "waitForIdle",
-        typeof ctx.shutdown === "function" ? undefined : "shutdown",
-      ].filter((method): method is string => method !== undefined);
+  inspectSessionCommand(ctx: Record<string, unknown>): void {
+    if (!this.#report.sessions.available) return;
+    const missingRuntimeMethods = [
+      typeof ctx.switchSession === "function" ? undefined : "switchSession",
+      typeof ctx.waitForIdle === "function" ? undefined : "waitForIdle",
+      typeof ctx.shutdown === "function" ? undefined : "shutdown",
+    ].filter((method): method is string => method !== undefined);
 
-      if (missingRuntimeMethods.length > 0) {
-        this.#report.sessions = {
-          available: false,
-          reason: `Missing runtime capability methods: ${missingRuntimeMethods.join(", ")}`,
-        };
-      }
+    if (missingRuntimeMethods.length > 0) {
+      this.#report.sessions = {
+        available: false,
+        reason: `Missing runtime capability methods: ${missingRuntimeMethods.join(", ")}`,
+      };
     }
+  }
 
+  inspectAccounts(ctx: Record<string, unknown>): void {
     if (this.#report.accounts.available) {
       const modelRegistry =
         typeof ctx.modelRegistry === "object" && ctx.modelRegistry !== null

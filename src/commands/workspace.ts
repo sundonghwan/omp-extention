@@ -125,8 +125,7 @@ export function createOpenWorkspace(
   let lastTab: WorkspaceTab = "sessions";
   return async options => {
     const { ctx } = options;
-    dependencies.capabilities.inspectRuntime(
-      pi as unknown as Record<string, unknown>,
+    dependencies.capabilities.inspectSessionCommand(
       ctx as unknown as Record<string, unknown>,
     );
     const sessionsCapability = dependencies.capabilities.require("sessions");

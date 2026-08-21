@@ -208,10 +208,7 @@ export function registerSessionsCommand(
   pi.registerCommand("sessions", {
     description: "Browse and switch global OMP sessions",
     handler: async (_args, ctx) => {
-      capabilities.inspectRuntime(
-        pi as unknown as Record<string, unknown>,
-        ctx as unknown as Record<string, unknown>,
-      );
+      capabilities.inspectSessionCommand(ctx as unknown as Record<string, unknown>);
       const capability = capabilities.require("sessions");
       if (!capability.available) {
         ctx.ui.notify(capability.reason, "error");
