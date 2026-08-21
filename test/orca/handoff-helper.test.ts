@@ -227,6 +227,34 @@ describe("Orca handoff helper", () => {
     }
   });
 
+  test("removes the claimed request immediately before standalone exec", async () => {
+    const root = await mkdtemp(join(tmpdir(), "omp-helper-exec-cleanup-test-"));
+    const requestPath = join(root, "handoffs", "request.json");
+    let claimPresentAtExec: boolean | undefined;
+    try {
+      expect((await handoffRequestStore(requestPath).write(REQUEST)).ok).toBe(true);
+
+      const exitCode = await runHandoffHelper("standalone", requestPath, {
+        now: () => 12,
+        executeOrca: async request =>
+          redactedHandoffResult(request, true, "complete", 12),
+        executeStandalone: async (
+          request: HandoffRequestV1,
+          consumeClaim: () => Promise<void>,
+        ) => {
+          await consumeClaim();
+          claimPresentAtExec = await Bun.file(`${requestPath}.claimed`).exists();
+          return redactedHandoffResult(request, true, "complete", 12);
+        },
+      });
+
+      expect(exitCode).toBe(0);
+      expect(claimPresentAtExec).toBe(false);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   test("does not report success when Orca never reaches tui-idle", async () => {
     const events: string[] = [];
     const dependencies = quiescingDependencies(events);

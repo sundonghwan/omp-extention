@@ -24,6 +24,8 @@ export interface StandaloneHandoffExecutionDependencies
   execOmp: (fullSessionId: string) => Promise<number> | never;
 }
 
+export type BeforeStandaloneExec = () => Promise<void>;
+
 function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'"'"'`)}'`;
 }
@@ -42,6 +44,7 @@ export async function prepareStandaloneHandoff(
 export async function executeStandaloneHandoff(
   request: HandoffRequestV1,
   dependencies: StandaloneHandoffExecutionDependencies = defaultStandaloneDependencies(),
+  beforeExec: BeforeStandaloneExec = async () => undefined,
 ): Promise<HandoffResultV1> {
   const quiescence = await waitForSourceQuiescence(request, dependencies);
   if (quiescence !== "ready") {
@@ -57,6 +60,7 @@ export async function executeStandaloneHandoff(
   }
 
   try {
+    await beforeExec();
     const exitCode = await dependencies.execOmp(request.sessionId);
     return redactedHandoffResult(
       request,

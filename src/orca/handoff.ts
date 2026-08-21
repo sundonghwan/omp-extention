@@ -1,7 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { lstat, realpath, stat } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path";
 import { SessionManager } from "@oh-my-pi/pi-coding-agent";
 import { ProtectedJsonStore } from "../adoption/protected-files";
 import type { OrcaClient, OrcaWorktree } from "./client";
@@ -246,7 +254,12 @@ export async function selectOrcaWorktree(
       continue;
     }
     const descendant = relative(canonicalPath, canonicalCwd);
-    if (descendant === "" || (!descendant.startsWith("..") && !isAbsolute(descendant))) {
+    if (
+      descendant === "" ||
+      (descendant !== ".." &&
+        !descendant.startsWith(`..${sep}`) &&
+        !isAbsolute(descendant))
+    ) {
       matches.push({ worktree, canonicalPath });
     }
   }

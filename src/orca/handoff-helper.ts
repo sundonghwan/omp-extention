@@ -16,7 +16,10 @@ import {
   waitForSourceQuiescence,
 } from "./handoff";
 import { OrcaClient } from "./client";
-import { executeStandaloneHandoff } from "./standalone-handoff";
+import {
+  type BeforeStandaloneExec,
+  executeStandaloneHandoff,
+} from "./standalone-handoff";
 
 export interface OrcaHandoffExecutionDependencies
   extends SourceQuiescenceDependencies,
@@ -74,9 +77,14 @@ function defaultOrcaDependencies(): OrcaHandoffExecutionDependencies {
   };
 }
 
+type StandaloneExecutor = (
+  request: HandoffRequestV1,
+  beforeExec: BeforeStandaloneExec,
+) => Promise<HandoffResultV1>;
+
 interface HelperCliDependencies {
   executeOrca: typeof executeOrcaHandoff;
-  executeStandalone: typeof executeStandaloneHandoff;
+  executeStandalone: StandaloneExecutor;
   now: () => number;
 }
 
@@ -87,7 +95,8 @@ export async function runHandoffHelper(
   requestPath: string,
   dependencies: HelperCliDependencies = {
     executeOrca: executeOrcaHandoff,
-    executeStandalone: executeStandaloneHandoff,
+    executeStandalone: (request, beforeExec) =>
+      executeStandaloneHandoff(request, undefined, beforeExec),
     now: Date.now,
   },
 ): Promise<number> {
@@ -97,6 +106,12 @@ export async function runHandoffHelper(
   } catch {
     return 1;
   }
+  let claimPresent = true;
+  const consumeClaim = async (): Promise<void> => {
+    if (!claimPresent) return;
+    await unlink(claimedPath);
+    claimPresent = false;
+  };
 
   try {
     const loaded = await handoffRequestStore(claimedPath).read();
@@ -114,14 +129,16 @@ export async function runHandoffHelper(
     const result =
       mode === "orca"
         ? await dependencies.executeOrca(loaded.value)
-        : await dependencies.executeStandalone(loaded.value);
+        : await dependencies.executeStandalone(loaded.value, consumeClaim);
     const written = await handoffResultStore(handoffResultPath(requestPath)).write(result);
     return written.ok && result.ok ? 0 : 1;
   } finally {
-    try {
-      await unlink(claimedPath);
-    } catch {
-      // The request is already consumed; cleanup cannot make it replayable.
+    if (claimPresent) {
+      try {
+        await unlink(claimedPath);
+      } catch {
+        // The request is already consumed; cleanup cannot make it replayable.
+      }
     }
   }
 }

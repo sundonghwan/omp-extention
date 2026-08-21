@@ -60,6 +60,33 @@ describe("Orca handoff preparation", () => {
     });
   });
 
+  test("accepts descendants whose first relative component begins with two dots", async () => {
+    await withTempRoot(async root => {
+      const repository = join(root, "repo");
+      const cwd = join(repository, "..cache", "src");
+      await mkdir(cwd, { recursive: true });
+
+      const selected = await selectOrcaWorktree(cwd, [
+        worktree("repo-id", repository),
+      ]);
+
+      expect(selected.worktreeId).toBe("repo-id");
+    });
+  });
+
+  test("rejects a real parent traversal outside the worktree", async () => {
+    await withTempRoot(async root => {
+      const repository = join(root, "repo");
+      const outside = join(root, "outside");
+      await mkdir(repository);
+      await mkdir(outside);
+
+      await expect(
+        selectOrcaWorktree(outside, [worktree("repo-id", repository)]),
+      ).rejects.toMatchObject({ code: "worktree_not_found" });
+    });
+  });
+
   test("rejects equal-length canonical matches", async () => {
     await withTempRoot(async root => {
       const cwd = join(root, "project");

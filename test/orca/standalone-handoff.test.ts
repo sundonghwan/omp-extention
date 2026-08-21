@@ -107,7 +107,13 @@ describe("standalone handoff", () => {
   test("refuses to exec OMP until the Orca source exited, its lease disappeared, and the exact durable leaf matched", async () => {
     const events: string[] = [];
 
-    const result = await executeStandaloneHandoff(REQUEST, dependencies(events));
+    const result = await executeStandaloneHandoff(
+      REQUEST,
+      dependencies(events),
+      async () => {
+        events.push("claim:consumed");
+      },
+    );
 
     expect(result).toEqual({
       schemaVersion: 1,
@@ -123,6 +129,7 @@ describe("standalone handoff", () => {
       "lease:gone",
       "session:open:/protected/session.jsonl",
       "session:close",
+      "claim:consumed",
       `exec:omp --resume ${SESSION_ID}`,
     ]);
   });
@@ -147,6 +154,33 @@ describe("standalone handoff", () => {
     });
     expect(JSON.stringify(result)).not.toContain("other-private-leaf");
     expect(events.some(event => event.startsWith("exec:"))).toBe(false);
+  });
+
+  test("returns a redacted failure after claim consumption when exec setup fails", async () => {
+    const events: string[] = [];
+    const deps = dependencies(events);
+    deps.execOmp = () => {
+      events.push("exec:setup-failed");
+      throw new Error("raw executable lookup failure");
+    };
+
+    const result = await executeStandaloneHandoff(
+      REQUEST,
+      deps,
+      async () => {
+        events.push("claim:consumed");
+      },
+    );
+
+    expect(result).toEqual({
+      schemaVersion: 1,
+      ok: false,
+      code: "target_start_failed",
+      completedAt: 102,
+      nonce: REQUEST.nonce,
+    });
+    expect(events.slice(-2)).toEqual(["claim:consumed", "exec:setup-failed"]);
+    expect(JSON.stringify(result)).not.toContain("executable lookup");
   });
 
   test("never execs OMP while the Orca source PID remains alive through timeout", async () => {
