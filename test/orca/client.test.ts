@@ -1,6 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
   ORCA_DISCOVERY_TIMEOUT_MS,
+  ORCA_READINESS_GRACE_MS,
+  ORCA_READINESS_RUNNER_TIMEOUT_MS,
   ORCA_MAX_STDOUT_BYTES,
   ORCA_READINESS_TIMEOUT_MS,
   OrcaClient,
@@ -281,12 +283,48 @@ describe("OrcaClient actions", () => {
           String(ORCA_READINESS_TIMEOUT_MS),
           "--json",
         ],
-        timeoutMs: ORCA_READINESS_TIMEOUT_MS,
+        timeoutMs: ORCA_READINESS_RUNNER_TIMEOUT_MS,
       },
       {
         args: ["terminal", "close", "--terminal", "term-new", "--json"],
         timeoutMs: ORCA_DISCOVERY_TIMEOUT_MS,
       },
     ]);
+  });
+
+  test("keeps the CLI wait at 60 seconds while the outer runner allows grace for typed output", async () => {
+    let cliTimeoutMs: number | undefined;
+    let runnerTimeoutMs: number | undefined;
+    const client = new OrcaClient(async (args, options) => {
+      cliTimeoutMs = Number(args[args.indexOf("--timeout-ms") + 1]);
+      runnerTimeoutMs = options.timeoutMs;
+      return commandResult({
+        ok: true,
+        result: {
+          wait: {
+            handle: "term-wait",
+            condition: "tui-idle",
+            satisfied: false,
+            status: "timeout",
+            exitCode: null,
+          },
+        },
+      });
+    });
+
+    const result = await client.waitForTuiIdle("term-wait");
+
+    expect(cliTimeoutMs).toBe(60_000);
+    expect(cliTimeoutMs).toBe(ORCA_READINESS_TIMEOUT_MS);
+    expect(runnerTimeoutMs).toBe(ORCA_READINESS_RUNNER_TIMEOUT_MS);
+    expect(runnerTimeoutMs).toBe(ORCA_READINESS_TIMEOUT_MS + ORCA_READINESS_GRACE_MS);
+    expect(runnerTimeoutMs!).toBeGreaterThan(cliTimeoutMs!);
+    expect(result).toEqual({
+      handle: "term-wait",
+      condition: "tui-idle",
+      satisfied: false,
+      status: "timeout",
+      exitCode: null,
+    });
   });
 });

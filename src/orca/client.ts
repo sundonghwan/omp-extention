@@ -2,6 +2,9 @@ import type { Subprocess } from "bun";
 
 export const ORCA_DISCOVERY_TIMEOUT_MS = 15_000;
 export const ORCA_READINESS_TIMEOUT_MS = 60_000;
+export const ORCA_READINESS_GRACE_MS = 5_000;
+export const ORCA_READINESS_RUNNER_TIMEOUT_MS =
+  ORCA_READINESS_TIMEOUT_MS + ORCA_READINESS_GRACE_MS;
 export const ORCA_MAX_STDOUT_BYTES = 16 * 1024 * 1024;
 
 export interface CommandResult {
@@ -408,7 +411,7 @@ export class OrcaClient {
       ],
       projectWaitResult,
       options,
-      ORCA_READINESS_TIMEOUT_MS,
+      ORCA_READINESS_RUNNER_TIMEOUT_MS,
     );
   }
 
