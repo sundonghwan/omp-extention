@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import extension from "../../src/index";
+import extension, { capabilityRegistry } from "../../src/index";
 import { CapabilityRegistry, probeStaticCapabilities } from "../../src/runtime/capabilities";
 
 describe("capability inspection", () => {
@@ -57,8 +57,16 @@ describe("capability inspection", () => {
       {},
       {
         switchSession: untouched,
+        waitForIdle: untouched,
         shutdown: untouched,
-        modelRegistry: { getApiKeyAndHeaders: untouched },
+        modelRegistry: {
+          authStorage: {
+            getCredentialOrigin: untouched,
+            listOAuthAccounts: untouched,
+            pinSessionOAuthAccount: untouched,
+            releaseSessionCredentialForReselection: untouched,
+          },
+        },
       },
     );
 
@@ -78,11 +86,46 @@ describe("capability inspection", () => {
 
     expect(registry.require("sessions")).toEqual({
       available: false,
-      reason: "Missing runtime capability methods: switchSession, shutdown",
+      reason: "Missing runtime capability methods: switchSession, waitForIdle, shutdown",
     });
     expect(registry.require("accounts")).toEqual({
       available: false,
-      reason: "Missing runtime capability method: modelRegistry.getApiKeyAndHeaders",
+      reason:
+        "Missing runtime capability methods: modelRegistry.authStorage.getCredentialOrigin, modelRegistry.authStorage.listOAuthAccounts, modelRegistry.authStorage.pinSessionOAuthAccount, modelRegistry.authStorage.releaseSessionCredentialForReselection",
+    });
+  });
+
+  test("rejects incomplete session and AuthStorage runtime surfaces", () => {
+    const available = () => undefined;
+    const registry = new CapabilityRegistry();
+    registry.recordStatic({
+      sessions: { available: true },
+      accounts: { available: true },
+    });
+
+    registry.inspectRuntime(
+      {},
+      {
+        switchSession: available,
+        shutdown: available,
+        modelRegistry: {
+          authStorage: {
+            getCredentialOrigin: available,
+            listOAuthAccounts: available,
+            pinSessionOAuthAccount: available,
+          },
+        },
+      },
+    );
+
+    expect(registry.require("sessions")).toEqual({
+      available: false,
+      reason: "Missing runtime capability methods: waitForIdle",
+    });
+    expect(registry.require("accounts")).toEqual({
+      available: false,
+      reason:
+        "Missing runtime capability methods: modelRegistry.authStorage.releaseSessionCredentialForReselection",
     });
   });
 
@@ -94,7 +137,7 @@ describe("capability inspection", () => {
     expect(registry.snapshot().orca.available).toBe(true);
   });
 
-  test("loads the extension by inspecting exported shapes without invoking them", async () => {
+  test("loads subpath capabilities and records real registry availability", async () => {
     let invocations = 0;
     const untouched = () => {
       invocations += 1;
@@ -102,19 +145,23 @@ describe("capability inspection", () => {
     class SessionManagerShape {
       static listAll = untouched;
       static open = untouched;
-      persistCopy = untouched;
-      dropSession = untouched;
+      persistCopy() {
+        untouched();
+      }
+      dropSession() {
+        untouched();
+      }
     }
     const api = {
       pi: {
         SessionManager: SessionManagerShape,
-        createForeignSessionStore: untouched,
-        credentialPinHash: untouched,
       },
     } as unknown as Parameters<typeof extension>[0];
 
     await extension(api);
 
+    expect(capabilityRegistry.require("sessions")).toEqual({ available: true });
+    expect(capabilityRegistry.require("accounts")).toEqual({ available: true });
     expect(invocations).toBe(0);
   });
 });

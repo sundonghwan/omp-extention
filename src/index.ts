@@ -1,4 +1,6 @@
 import type { ExtensionAPI, ExtensionFactory } from "@oh-my-pi/pi-coding-agent";
+import { credentialPinHash } from "@oh-my-pi/pi-coding-agent/session/credential-pin";
+import { createForeignSessionStore } from "@oh-my-pi/pi-coding-agent/session/foreign-session-import";
 import {
   CapabilityRegistry,
   probeStaticCapabilities,
@@ -21,8 +23,8 @@ function staticSurface(pi: ExtensionAPI): StaticCapabilitySurface {
   return {
     sessionManagerConstructor,
     sessionManagerPrototype: asRecord(sessionManagerConstructor?.prototype),
-    createForeignSessionStore: exported.createForeignSessionStore,
-    credentialPinHash: exported.credentialPinHash,
+    createForeignSessionStore,
+    credentialPinHash,
   };
 }
 

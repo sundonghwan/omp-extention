@@ -102,6 +102,7 @@ export class CapabilityRegistry {
     if (this.#report.sessions.available) {
       const missingRuntimeMethods = [
         typeof ctx.switchSession === "function" ? undefined : "switchSession",
+        typeof ctx.waitForIdle === "function" ? undefined : "waitForIdle",
         typeof ctx.shutdown === "function" ? undefined : "shutdown",
       ].filter((method): method is string => method !== undefined);
 
@@ -114,16 +115,41 @@ export class CapabilityRegistry {
     }
 
     if (this.#report.accounts.available) {
-      const modelRegistry = ctx.modelRegistry;
-      const hasAuthRouting =
-        typeof modelRegistry === "object" &&
-        modelRegistry !== null &&
-        typeof (modelRegistry as Record<string, unknown>).getApiKeyAndHeaders === "function";
+      const modelRegistry =
+        typeof ctx.modelRegistry === "object" && ctx.modelRegistry !== null
+          ? (ctx.modelRegistry as Record<string, unknown>)
+          : undefined;
+      const authStorage =
+        typeof modelRegistry?.authStorage === "object" && modelRegistry.authStorage !== null
+          ? (modelRegistry.authStorage as Record<string, unknown>)
+          : undefined;
+      const missingRuntimeMethods = [
+        missingFunction(
+          authStorage,
+          "getCredentialOrigin",
+          "modelRegistry.authStorage.getCredentialOrigin",
+        ),
+        missingFunction(
+          authStorage,
+          "listOAuthAccounts",
+          "modelRegistry.authStorage.listOAuthAccounts",
+        ),
+        missingFunction(
+          authStorage,
+          "pinSessionOAuthAccount",
+          "modelRegistry.authStorage.pinSessionOAuthAccount",
+        ),
+        missingFunction(
+          authStorage,
+          "releaseSessionCredentialForReselection",
+          "modelRegistry.authStorage.releaseSessionCredentialForReselection",
+        ),
+      ].filter((method): method is string => method !== undefined);
 
-      if (!hasAuthRouting) {
+      if (missingRuntimeMethods.length > 0) {
         this.#report.accounts = {
           available: false,
-          reason: "Missing runtime capability method: modelRegistry.getApiKeyAndHeaders",
+          reason: `Missing runtime capability methods: ${missingRuntimeMethods.join(", ")}`,
         };
       }
     }
