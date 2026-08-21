@@ -8,6 +8,8 @@ import extension from "../../src/index";
 import type { WorkspaceSession } from "../../src/catalog/types";
 import {
   createSessionsAdoptHandler,
+  createSessionsOrcaHandoffHandler,
+  createSessionsStandaloneHandoffHandler,
   registerSessionsCommand,
 } from "../../src/commands/sessions";
 import { CapabilityRegistry } from "../../src/runtime/capabilities";
@@ -47,6 +49,10 @@ function captureHandler(
       ctx: ExtensionCommandContext,
     ) => Promise<void> | void;
     orca?: (
+      session: WorkspaceSession,
+      ctx: ExtensionCommandContext,
+    ) => Promise<void> | void;
+    standalone?: (
       session: WorkspaceSession,
       ctx: ExtensionCommandContext,
     ) => Promise<void> | void;
@@ -187,11 +193,12 @@ describe("/sessions command", () => {
     expect(notifications).toEqual([{ message: "Selected session has no path", type: "error" }]);
   });
 
-  test("dispatches adopt and Orca actions through provided handlers", async () => {
+  test("dispatches adopt, Orca, and standalone actions through provided handlers", async () => {
     const events: string[] = [];
     const notifications: Array<{ message: string; type: string | undefined }> = [];
     const adopted: WorkspaceSession[] = [];
     const openedInOrca: WorkspaceSession[] = [];
+    const openedStandalone: WorkspaceSession[] = [];
     const handler = captureHandler(availableRegistry(), events, [selected], {
       adopt: session => {
         events.push("adopt");
@@ -200,6 +207,10 @@ describe("/sessions command", () => {
       orca: session => {
         events.push("orca");
         openedInOrca.push(session);
+      },
+      standalone: session => {
+        events.push("standalone");
+        openedStandalone.push(session);
       },
     });
 
@@ -211,14 +222,29 @@ describe("/sessions command", () => {
       "",
       commandContext({ type: "orca", session: selected }, events, notifications),
     );
+    await handler(
+      "",
+      commandContext({ type: "standalone", session: selected }, events, notifications),
+    );
 
-    expect(events).toEqual(["list", "custom", "adopt", "list", "custom", "orca"]);
+    expect(events).toEqual([
+      "list",
+      "custom",
+      "adopt",
+      "list",
+      "custom",
+      "orca",
+      "list",
+      "custom",
+      "standalone",
+    ]);
     expect(adopted).toEqual([selected]);
     expect(openedInOrca).toEqual([selected]);
+    expect(openedStandalone).toEqual([selected]);
     expect(notifications).toEqual([]);
   });
 
-  test("reports unavailable adopt and Orca actions instead of silently closing", async () => {
+  test("reports unavailable handoff actions instead of silently closing", async () => {
     const events: string[] = [];
     const notifications: Array<{ message: string; type: string | undefined }> = [];
     const handler = captureHandler(availableRegistry(), events);
@@ -231,11 +257,106 @@ describe("/sessions command", () => {
       "",
       commandContext({ type: "orca", session: selected }, events, notifications),
     );
+    await handler(
+      "",
+      commandContext({ type: "standalone", session: selected }, events, notifications),
+    );
 
-    expect(events).toEqual(["list", "custom", "list", "custom"]);
+    expect(events).toEqual(["list", "custom", "list", "custom", "list", "custom"]);
     expect(notifications).toEqual([
       { message: "Session adoption is unavailable", type: "error" },
       { message: "Orca session action is unavailable", type: "error" },
+      { message: "Standalone session action is unavailable", type: "error" },
+    ]);
+  });
+
+  test("Orca handoff waits for idle, prepares the helper, then requests source shutdown", async () => {
+    const events: string[] = [];
+    const handler = createSessionsOrcaHandoffHandler({
+      prepare: async () => {
+        events.push("prepare:spawned");
+      },
+    });
+    const context = {
+      waitForIdle: async () => {
+        events.push("idle");
+      },
+      shutdown: () => {
+        events.push("shutdown");
+      },
+      ui: {
+        notify: () => {
+          events.push("notify");
+        },
+      },
+    } as unknown as ExtensionCommandContext;
+
+    await handler(selected, context);
+
+    expect(events).toEqual(["idle", "prepare:spawned", "shutdown"]);
+  });
+
+  test("Orca handoff preparation failure leaves the source running", async () => {
+    const events: string[] = [];
+    const handler = createSessionsOrcaHandoffHandler({
+      prepare: async () => {
+        throw new Error("raw private path");
+      },
+    });
+    const context = {
+      waitForIdle: async () => {
+        events.push("idle");
+      },
+      shutdown: () => {
+        events.push("shutdown");
+      },
+      ui: {
+        notify: (message: string) => {
+          events.push(`notify:${message}`);
+        },
+      },
+    } as unknown as ExtensionCommandContext;
+
+    await handler(selected, context);
+
+    expect(events).toEqual(["idle", "notify:Session handoff could not be prepared"]);
+    expect(events.join(" ")).not.toContain("raw private path");
+  });
+
+  test("standalone handoff shows the exact wrapper command and shuts down only after confirmation", async () => {
+    const events: string[] = [];
+    const command = "omp-workspace-handoff --mode standalone --request '/safe/request.json'";
+    const handler = createSessionsStandaloneHandoffHandler({
+      prepare: async () => {
+        events.push("prepare");
+        return { requestPath: "/safe/request.json", command };
+      },
+    });
+    const context = {
+      waitForIdle: async () => {
+        events.push("idle");
+      },
+      shutdown: () => {
+        events.push("shutdown");
+      },
+      ui: {
+        confirm: async (title: string, body: string) => {
+          events.push(`confirm:${title}:${body}`);
+          return true;
+        },
+        notify: () => {
+          events.push("notify");
+        },
+      },
+    } as unknown as ExtensionCommandContext;
+
+    await handler(selected, context);
+
+    expect(events).toEqual([
+      "idle",
+      "prepare",
+      `confirm:Hand off to standalone OMP:${command}`,
+      "shutdown",
     ]);
   });
 

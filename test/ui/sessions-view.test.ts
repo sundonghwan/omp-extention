@@ -63,6 +63,45 @@ describe("SessionsView", () => {
     expect(actions).toEqual([{ type: "cancel" }]);
   });
 
+  test("O and S emit stable handoff actions for native and adopted OMP rows", () => {
+    const actions: SessionsAction[] = [];
+    const adopted: WorkspaceSession = {
+      ...runtime,
+      key: "adopted",
+      adoption: { state: "adopted", ompSessionId: "adopted" },
+    };
+    const nativeView = new SessionsView([runtime], action => actions.push(action));
+    const adoptedView = new SessionsView([adopted], action => actions.push(action));
+
+    nativeView.handleInput("O");
+    nativeView.handleInput("S");
+    adoptedView.handleInput("O");
+    adoptedView.handleInput("S");
+
+    expect(actions).toEqual([
+      { type: "orca", session: runtime },
+      { type: "standalone", session: runtime },
+      { type: "orca", session: adopted },
+      { type: "standalone", session: adopted },
+    ]);
+  });
+
+  test("handoff keys ignore unsupported external rows", () => {
+    const actions: SessionsAction[] = [];
+    const external: WorkspaceSession = {
+      ...runtime,
+      key: "external",
+      catalogSource: "foreign-store",
+      adoption: { state: "importable", adapterId: "codex" },
+    };
+    const view = new SessionsView([external], action => actions.push(action));
+
+    view.handleInput("O");
+    view.handleInput("S");
+
+    expect(actions).toEqual([]);
+  });
+
   test("renders every visible session title, CWD, and relative activity", () => {
     const view = new SessionsView([runtime, signals], () => undefined, { now: () => NOW });
 

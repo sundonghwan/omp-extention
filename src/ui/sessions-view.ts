@@ -15,6 +15,7 @@ export type SessionsAction =
   | { type: "open"; session: WorkspaceSession }
   | { type: "adopt"; session: WorkspaceSession }
   | { type: "orca"; session: WorkspaceSession }
+  | { type: "standalone"; session: WorkspaceSession }
   | { type: "cancel" };
 
 export interface SessionsViewOptions {
@@ -172,10 +173,16 @@ export class SessionsView implements Component {
       }
       return;
     }
-    if (data === "O") {
+    if (data === "O" || data === "S") {
       const session = this.selectedSession;
-      if (session?.orca?.live === true) {
-        this.#onAction({ type: "orca", session });
+      if (
+        session?.adoption.state === "native" ||
+        session?.adoption.state === "adopted"
+      ) {
+        this.#onAction({
+          type: data === "O" ? "orca" : "standalone",
+          session,
+        });
       }
       return;
     }
@@ -202,7 +209,10 @@ export class SessionsView implements Component {
     ];
     if (this.#filtered.length === 0) {
       lines.push(truncateToWidth("No sessions found", width));
-      lines.push("", truncateToWidth("[Enter open · A adopt · O Orca · Esc cancel]", width));
+      lines.push(
+        "",
+        truncateToWidth("[Enter open · A adopt · O Orca · S standalone · Esc cancel]", width),
+      );
       return lines.slice(0, terminalRows);
     }
 
@@ -226,7 +236,10 @@ export class SessionsView implements Component {
         ),
       );
     }
-    lines.push("", truncateToWidth("[Enter open · A adopt · O Orca · Esc cancel]", width));
+    lines.push(
+      "",
+      truncateToWidth("[Enter open · A adopt · O Orca · S standalone · Esc cancel]", width),
+    );
     return lines.slice(0, terminalRows);
   }
 }

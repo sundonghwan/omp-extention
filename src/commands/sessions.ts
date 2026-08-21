@@ -26,8 +26,11 @@ export interface SessionsCommandHandlers {
     session: WorkspaceSession,
     ctx: ExtensionCommandContext,
   ) => Promise<void> | void;
+  readonly standalone?: (
+    session: WorkspaceSession,
+    ctx: ExtensionCommandContext,
+  ) => Promise<void> | void;
 }
-
 export interface SessionsAdoptionService {
   adopt(session: WorkspaceSession, stateDir: string): Promise<AdoptionOutcome>;
 }
@@ -38,6 +41,49 @@ export interface SessionsAdoptHandlerDependencies {
   readonly resolveStateDirectory?: (
     ctx: ExtensionCommandContext,
   ) => Promise<StateDirResolution>;
+}
+
+export interface SessionsOrcaHandoffService {
+  prepare(session: WorkspaceSession, ctx: ExtensionCommandContext): Promise<unknown>;
+}
+
+export interface SessionsStandaloneHandoffService {
+  prepare(
+    session: WorkspaceSession,
+    ctx: ExtensionCommandContext,
+  ): Promise<{ readonly requestPath: string; readonly command: string }>;
+}
+
+export function createSessionsOrcaHandoffHandler(
+  service: SessionsOrcaHandoffService,
+): NonNullable<SessionsCommandHandlers["orca"]> {
+  return async (session, ctx) => {
+    try {
+      await ctx.waitForIdle();
+      await service.prepare(session, ctx);
+      ctx.shutdown();
+    } catch {
+      ctx.ui.notify("Session handoff could not be prepared", "error");
+    }
+  };
+}
+
+export function createSessionsStandaloneHandoffHandler(
+  service: SessionsStandaloneHandoffService,
+): NonNullable<SessionsCommandHandlers["standalone"]> {
+  return async (session, ctx) => {
+    try {
+      await ctx.waitForIdle();
+      const prepared = await service.prepare(session, ctx);
+      const confirmed = await ctx.ui.confirm(
+        "Hand off to standalone OMP",
+        prepared.command,
+      );
+      if (confirmed) ctx.shutdown();
+    } catch {
+      ctx.ui.notify("Session handoff could not be prepared", "error");
+    }
+  };
 }
 
 export function createSessionsAdoptHandler(
@@ -175,6 +221,14 @@ export function registerSessionsCommand(
           return;
         }
         await handlers.orca(action.session, ctx);
+        return;
+      }
+      if (action.type === "standalone") {
+        if (handlers.standalone === undefined) {
+          ctx.ui.notify("Standalone session action is unavailable", "error");
+          return;
+        }
+        await handlers.standalone(action.session, ctx);
         return;
       }
 
