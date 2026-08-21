@@ -19,6 +19,7 @@
   },
   "scripts": {
     "test": "bun test",
+    "test:integration": "bun test test/integration",
     "typecheck": "tsc --noEmit",
     "check": "bun run typecheck && bun test"
   },
