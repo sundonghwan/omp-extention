@@ -2,16 +2,19 @@ import type {
   ExtensionAPI,
   ExtensionCommandContext,
 } from "@oh-my-pi/pi-coding-agent";
-import type { AdoptionOutcome } from "../adoption/transaction";
 import {
   resolveStateDir,
   type StateDirResolution,
 } from "../adoption/state-dir";
-import { verifiedOmpSessionPath, type WorkspaceSession } from "../catalog/types";
+import type { AdoptionOutcome } from "../adoption/transaction";
+import {
+  verifiedOmpSessionPath,
+  type WorkspaceSession,
+} from "../catalog/types";
+import type { OrcaClient } from "../orca/client";
 import type { CapabilityRegistry } from "../runtime/capabilities";
 import { OmpSessionSource } from "../sources/omp-session-source";
 import { type SessionsAction, SessionsView } from "../ui/sessions-view";
-import type { OrcaClient } from "../orca/client";
 import type { OpenWorkspace } from "./workspace";
 
 export interface SessionListSource {
@@ -113,7 +116,10 @@ export function createSessionsAdoptHandler(
       session.sourcePath === undefined ||
       session.sourcePath.trim().length === 0
     ) {
-      ctx.ui.notify("Selected session is not a validated foreign source", "error");
+      ctx.ui.notify(
+        "Selected session is not a validated foreign source",
+        "error",
+      );
       return;
     }
 
@@ -124,7 +130,9 @@ export function createSessionsAdoptHandler(
           env: {
             ...(process.env.OMP_WORKSPACE_STATE_DIR === undefined
               ? {}
-              : { OMP_WORKSPACE_STATE_DIR: process.env.OMP_WORKSPACE_STATE_DIR }),
+              : {
+                  OMP_WORKSPACE_STATE_DIR: process.env.OMP_WORKSPACE_STATE_DIR,
+                }),
             ...(process.env.PI_CODING_AGENT_DIR === undefined
               ? {}
               : { PI_CODING_AGENT_DIR: process.env.PI_CODING_AGENT_DIR }),
@@ -151,8 +159,14 @@ export function createSessionsAdoptHandler(
     if (!confirmed) return;
 
     if (session.orca?.live === true) {
-      if (session.lifecycle !== "idle" || session.orca.terminalHandle === undefined) {
-        ctx.ui.notify("The linked foreign terminal is not safely idle", "error");
+      if (
+        session.lifecycle !== "idle" ||
+        session.orca.terminalHandle === undefined
+      ) {
+        ctx.ui.notify(
+          "The linked foreign terminal is not safely idle",
+          "error",
+        );
         return;
       }
       if (dependencies.orca === undefined) {
@@ -169,16 +183,22 @@ export function createSessionsAdoptHandler(
       const refreshed = await dependencies.orca.listTerminals();
       if (
         refreshed.terminals.some(
-          terminal => terminal.handle === session.orca?.terminalHandle,
+          (terminal) => terminal.handle === session.orca?.terminalHandle,
         )
       ) {
-        ctx.ui.notify("Linked Orca terminal is still present; adoption was not started", "error");
+        ctx.ui.notify(
+          "Linked Orca terminal is still present; adoption was not started",
+          "error",
+        );
         return;
       }
     }
 
     try {
-      const adopted = await dependencies.service.adopt(session, stateDirectory.path);
+      const adopted = await dependencies.service.adopt(
+        session,
+        stateDirectory.path,
+      );
       await ctx.waitForIdle();
       const switched = await ctx.switchSession(adopted.ompSessionPath);
       if (!switched.cancelled) {
@@ -186,7 +206,9 @@ export function createSessionsAdoptHandler(
       }
     } catch (error) {
       const message =
-        error instanceof Error ? error.message : "Foreign session adoption failed";
+        error instanceof Error
+          ? error.message
+          : "Foreign session adoption failed";
       ctx.ui.notify(message, "error");
     }
   };
@@ -221,7 +243,9 @@ export function registerSessionsCommand(
   pi.registerCommand("sessions", {
     description: "Browse and switch global OMP sessions",
     handler: async (_args, ctx) => {
-      capabilities.inspectSessionCommand(ctx as unknown as Record<string, unknown>);
+      capabilities.inspectSessionCommand(
+        ctx as unknown as Record<string, unknown>,
+      );
       const capability = capabilities.require("sessions");
       if (!capability.available) {
         ctx.ui.notify(capability.reason, "error");
@@ -229,11 +253,14 @@ export function registerSessionsCommand(
       }
 
       const sessions = await source.list();
-      const action = await ctx.ui.custom<SessionsAction>((tui, _theme, _keybindings, done) =>
-        new SessionsView(sessions, done, {
-          requestRender: () => tui.requestRender(),
-          getTerminalRows: () => tui.terminal.rows,
-        }),
+      const action = await ctx.ui.custom<SessionsAction>(
+        (tui, theme, _keybindings, done) =>
+          new SessionsView(sessions, done, {
+            requestRender: () => tui.requestRender(),
+            getTerminalRows: () => tui.terminal.rows,
+            currentSessionId: ctx.sessionManager.getSessionId(),
+            theme,
+          }),
       );
       if (action.type === "cancel") {
         return;

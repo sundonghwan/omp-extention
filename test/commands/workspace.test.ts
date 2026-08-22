@@ -4,6 +4,7 @@ import type {
   ExtensionCommandContext,
   RegisteredCommand,
 } from "@oh-my-pi/pi-coding-agent";
+import type { WorkspaceSession } from "../../src/catalog/types";
 import { registerAccountCommand } from "../../src/commands/account";
 import { registerSessionsCommand } from "../../src/commands/sessions";
 import {
@@ -11,7 +12,6 @@ import {
   type OpenWorkspace,
   registerWorkspaceCommand,
 } from "../../src/commands/workspace";
-import type { WorkspaceSession } from "../../src/catalog/types";
 import { CapabilityRegistry } from "../../src/runtime/capabilities";
 import type { WorkspaceOverlayAction } from "../../src/ui/workspace-overlay";
 
@@ -41,7 +41,10 @@ function sessionsRegistry(): CapabilityRegistry {
   return registry;
 }
 
-function context(action: WorkspaceOverlayAction, notifications: string[] = []): ExtensionCommandContext {
+function context(
+  action: WorkspaceOverlayAction,
+  notifications: string[] = [],
+): ExtensionCommandContext {
   return {
     ui: {
       custom: async () => action,
@@ -66,7 +69,7 @@ describe("workspace commands", () => {
       },
     } as unknown as ExtensionAPI;
     const opened: Array<"sessions" | "accounts" | undefined> = [];
-    const openWorkspace: OpenWorkspace = async options => {
+    const openWorkspace: OpenWorkspace = async (options) => {
       opened.push(options.initialTab);
     };
 
@@ -101,7 +104,7 @@ describe("workspace commands", () => {
       capabilities: sessionsRegistry(),
       catalog: { scan: async () => ({ sessions: [live], warnings: [] }) },
       orca: {
-        switchTerminal: async handle => {
+        switchTerminal: async (handle) => {
           switched.push(handle);
         },
       },
@@ -113,7 +116,10 @@ describe("workspace commands", () => {
     });
 
     await openWorkspace({
-      ctx: context({ type: "session", action: { type: "orca", session: live } }),
+      ctx: context({
+        type: "session",
+        action: { type: "orca", session: live },
+      }),
       initialTab: "sessions",
     });
 
@@ -135,26 +141,31 @@ describe("workspace commands", () => {
       catalog: { scan: async () => ({ sessions: [adopted], warnings: [] }) },
       orca: { switchTerminal: async () => undefined },
       sessionHandlers: {
-        orca: async session => {
+        orca: async (session) => {
           handoffs.push(session);
         },
       },
     });
 
-    const ctx = context({ type: "session", action: { type: "orca", session: adopted } });
+    const ctx = context({
+      type: "session",
+      action: { type: "orca", session: adopted },
+    });
     await openWorkspace({ ctx, initialTab: "sessions" });
 
     expect(handoffs).toEqual([adopted]);
   });
 
   test("rejects unresolved adopted O and S actions before any handoff handler", async () => {
-    const unresolved = { ...row({
-      adoption: {
-        state: "adopted",
-        ompSessionId: "session-1",
-        sourceFormat: "codex",
-      },
-    }) };
+    const unresolved = {
+      ...row({
+        adoption: {
+          state: "adopted",
+          ompSessionId: "session-1",
+          sourceFormat: "codex",
+        },
+      }),
+    };
     Reflect.deleteProperty(unresolved, "sessionPath");
     const handlers: string[] = [];
     const notifications: string[] = [];
@@ -181,7 +192,10 @@ describe("workspace commands", () => {
     });
     await openWorkspace({
       ctx: context(
-        { type: "session", action: { type: "standalone", session: unresolved } },
+        {
+          type: "session",
+          action: { type: "standalone", session: unresolved },
+        },
         notifications,
       ),
       initialTab: "sessions",
@@ -214,7 +228,9 @@ describe("workspace commands", () => {
     const notifications: string[] = [];
     const openWorkspace = createOpenWorkspace({} as ExtensionAPI, {
       capabilities: sessionsRegistry(),
-      catalog: { scan: async () => ({ sessions: [unsupported], warnings: [] }) },
+      catalog: {
+        scan: async () => ({ sessions: [unsupported], warnings: [] }),
+      },
       orca: {
         switchTerminal: async () => {
           switches += 1;
@@ -237,7 +253,9 @@ describe("workspace commands", () => {
 
     expect(switches).toBe(0);
     expect(handoffs).toBe(0);
-    expect(notifications).toEqual(["native_id_missing: No stable native transcript ID"]);
+    expect(notifications).toEqual([
+      "native_id_missing: No stable native transcript ID",
+    ]);
   });
 
   test("workspace open dispatch rejects a foreign source path before switchSession", async () => {
@@ -273,7 +291,9 @@ describe("workspace commands", () => {
     });
 
     expect(switchCalls).toBe(0);
-    expect(notifications).toEqual(["Selected session cannot be opened directly"]);
+    expect(notifications).toEqual([
+      "Selected session cannot be opened directly",
+    ]);
   });
   test("retrieves byte-exact scanned recovery values from narrow workspace actions", async () => {
     const recoveryCommand = "omp --resume 0198cf0e-9d66-7000-8000-000000000001";
@@ -330,7 +350,7 @@ describe("workspace commands", () => {
               { requestRender: () => undefined, terminal: { rows: 24 } },
               undefined,
               undefined,
-              action => {
+              (action) => {
                 selected = action;
               },
             );
@@ -362,4 +382,56 @@ describe("workspace commands", () => {
     expect(inserted).toEqual([recoveryCommand, resultPath]);
   });
 
+  test("passes current session identity and theme into grouped Sessions rendering", async () => {
+    let rendered = "";
+    const openWorkspace = createOpenWorkspace({} as ExtensionAPI, {
+      capabilities: sessionsRegistry(),
+      catalog: {
+        scan: async () => ({ sessions: [row()], warnings: [] }),
+      },
+      orca: { switchTerminal: async () => undefined },
+    });
+    const ctx = {
+      ui: {
+        custom: async (
+          factory: (
+            tui: {
+              requestRender: () => void;
+              terminal: { rows: number };
+            },
+            theme: unknown,
+            keybindings: unknown,
+            done: (action: WorkspaceOverlayAction) => void,
+          ) => {
+            render(width: number): readonly string[];
+          },
+        ) => {
+          const component = factory(
+            { requestRender: () => undefined, terminal: { rows: 24 } },
+            {
+              fg: (_role: string, text: string) =>
+                `\u001b[36m${text}\u001b[39m`,
+              bold: (text: string) => `\u001b[1m${text}\u001b[22m`,
+            },
+            undefined,
+            () => undefined,
+          );
+          rendered = component.render(100).join("\n");
+          return { type: "cancel" } satisfies WorkspaceOverlayAction;
+        },
+      },
+      waitForIdle: async () => undefined,
+      switchSession: async () => ({ cancelled: false }),
+      shutdown: () => undefined,
+      sessionManager: {
+        getSessionId: () => "session-1",
+        getBranch: () => [],
+      },
+    } as unknown as ExtensionCommandContext;
+
+    await openWorkspace({ ctx });
+
+    expect(rendered).toContain("●");
+    expect(rendered).toContain("\u001b[1m");
+  });
 });

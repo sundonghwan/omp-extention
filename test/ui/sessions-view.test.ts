@@ -31,13 +31,14 @@ function withoutSessionPath(session: WorkspaceSession): WorkspaceSession {
   return copy;
 }
 
-
 const runtime = session("runtime", "Runtime", "/work/korail", NOW - 5 * 60_000);
 const signals = session("signals", "Signals", "/work/signals", undefined);
 
 describe("SessionsView", () => {
   test("typing updates the query and filters through workspace-session ranking", () => {
-    const view = new SessionsView([signals, runtime], () => undefined, { now: () => NOW });
+    const view = new SessionsView([signals, runtime], () => undefined, {
+      now: () => NOW,
+    });
 
     for (const character of "korail") {
       view.handleInput(character);
@@ -50,9 +51,13 @@ describe("SessionsView", () => {
 
   test("Down changes selection and Enter opens the selected session", () => {
     const actions: SessionsAction[] = [];
-    const view = new SessionsView([runtime, signals], action => actions.push(action), {
-      now: () => NOW,
-    });
+    const view = new SessionsView(
+      [runtime, signals],
+      (action) => actions.push(action),
+      {
+        now: () => NOW,
+      },
+    );
 
     view.handleInput("\x1b[B");
     expect(view.selectedSession).toBe(signals);
@@ -63,7 +68,9 @@ describe("SessionsView", () => {
 
   test("Escape returns cancel", () => {
     const actions: SessionsAction[] = [];
-    const view = new SessionsView([runtime], action => actions.push(action), { now: () => NOW });
+    const view = new SessionsView([runtime], (action) => actions.push(action), {
+      now: () => NOW,
+    });
 
     view.handleInput("\x1b");
 
@@ -77,8 +84,12 @@ describe("SessionsView", () => {
       key: "adopted",
       adoption: { state: "adopted", ompSessionId: "adopted" },
     };
-    const nativeView = new SessionsView([runtime], action => actions.push(action));
-    const adoptedView = new SessionsView([adopted], action => actions.push(action));
+    const nativeView = new SessionsView([runtime], (action) =>
+      actions.push(action),
+    );
+    const adoptedView = new SessionsView([adopted], (action) =>
+      actions.push(action),
+    );
 
     nativeView.handleInput("O");
     nativeView.handleInput("S");
@@ -104,7 +115,9 @@ describe("SessionsView", () => {
         sourceFormat: "codex",
       },
     });
-    const view = new SessionsView([unresolved], action => actions.push(action));
+    const view = new SessionsView([unresolved], (action) =>
+      actions.push(action),
+    );
 
     view.handleInput("O");
     view.handleInput("S");
@@ -123,7 +136,7 @@ describe("SessionsView", () => {
       catalogSource: "foreign-store",
       adoption: { state: "importable", adapterId: "codex" },
     };
-    const view = new SessionsView([external], action => actions.push(action));
+    const view = new SessionsView([external], (action) => actions.push(action));
 
     view.handleInput("O");
     view.handleInput("S");
@@ -156,15 +169,23 @@ describe("SessionsView", () => {
       },
     };
 
-    new SessionsView([importable], action => actions.push(action)).handleInput("\r");
-    new SessionsView([broken], action => actions.push(action)).handleInput("\r");
-    new SessionsView([unsupported], action => actions.push(action)).handleInput("\r");
+    new SessionsView([importable], (action) =>
+      actions.push(action),
+    ).handleInput("\r");
+    new SessionsView([broken], (action) => actions.push(action)).handleInput(
+      "\r",
+    );
+    new SessionsView([unsupported], (action) =>
+      actions.push(action),
+    ).handleInput("\r");
 
     expect(actions).toEqual([{ type: "adopt", session: importable }]);
   });
 
   test("renders every visible session title, CWD, and relative activity", () => {
-    const view = new SessionsView([runtime, signals], () => undefined, { now: () => NOW });
+    const view = new SessionsView([runtime, signals], () => undefined, {
+      now: () => NOW,
+    });
 
     const rendered = view.render(120).join("\n");
 
@@ -192,7 +213,7 @@ describe("SessionsView", () => {
 
     const initial = view.render(100);
     expect(initial).toHaveLength(7);
-    expect(initial.join("\n")).toContain("> [omp] Session 0");
+    expect(initial.join("\n")).toContain("> [OMP] Session 0");
     expect(initial.join("\n")).not.toContain("Session 1");
 
     view.handleInput("\x1b[B");
@@ -200,7 +221,109 @@ describe("SessionsView", () => {
     const afterDown = view.render(100);
     expect(view.selectedSession).toBe(sessions[1]);
     expect(afterDown).toHaveLength(7);
-    expect(afterDown.join("\n")).toContain("> [omp] Session 1");
+    expect(afterDown.join("\n")).toContain("> [OMP] Session 1");
     expect(afterDown.join("\n")).not.toContain("Session 0");
+  });
+
+  test("renders project sections ordered by latest activity with recent sessions first", () => {
+    const newer = session(
+      "newer",
+      "Newest Korail",
+      "/Users/test/work/korail",
+      NOW - 1_000,
+    );
+    const older = session(
+      "older",
+      "Older Korail",
+      "/alias/korail",
+      NOW - 20_000,
+    );
+    const edge = session(
+      "edge",
+      "Edge Session",
+      "/Users/test/work/edge-os",
+      NOW - 10_000,
+    );
+    const view = new SessionsView([older, edge, newer], () => undefined, {
+      now: () => NOW,
+      homeDir: "/Users/test",
+      currentSessionId: "newer",
+      canonicalizeCwd: (cwd) =>
+        cwd === "/alias/korail" ? "/Users/test/work/korail" : cwd,
+      getTerminalRows: () => 24,
+    });
+
+    const rendered = view.render(120).join("\n");
+
+    expect(rendered.indexOf("korail")).toBeLessThan(
+      rendered.indexOf("edge-os"),
+    );
+    expect(rendered.indexOf("Newest Korail")).toBeLessThan(
+      rendered.indexOf("Older Korail"),
+    );
+    expect(rendered).toContain("2 sessions");
+    expect(rendered).toContain("~/work/korail");
+    expect(rendered).toContain("> ● [OMP] Newest Korail");
+  });
+
+  test("search removes project sections without matching sessions", () => {
+    const view = new SessionsView([signals, runtime], () => undefined, {
+      now: () => NOW,
+      getTerminalRows: () => 24,
+    });
+
+    for (const character of "runtime") view.handleInput(character);
+    const rendered = view.render(100).join("\n");
+
+    expect(rendered).toContain("korail");
+    expect(rendered).not.toContain("signals");
+  });
+
+  test("reflows project metadata by width without dropping title or selection", () => {
+    const responsive = session(
+      "responsive",
+      "Responsive Session",
+      "/Users/test/work/products/korail",
+      NOW - 1_000,
+    );
+    const view = new SessionsView([responsive], () => undefined, {
+      now: () => NOW,
+      homeDir: "/Users/test",
+      getTerminalRows: () => 24,
+    });
+
+    const wide = view.render(120).join("\n");
+    const medium = view.render(80).join("\n");
+    const narrow = view.render(60).join("\n");
+
+    expect(wide).toContain("~/work/products/korail");
+    expect(medium).toContain("~/…/korail");
+    expect(narrow).not.toContain("~/");
+    expect(narrow).toContain("> [OMP] Responsive Session");
+    expect(narrow).toContain("just now");
+  });
+
+  test("group headers remain non-selectable while viewport follows sessions", () => {
+    const first = session("first", "First", "/work/alpha", NOW - 1_000);
+    const second = session("second", "Second", "/work/beta", NOW - 2_000);
+    const actions: SessionsAction[] = [];
+    const view = new SessionsView(
+      [first, second],
+      (action) => actions.push(action),
+      {
+        now: () => NOW,
+        getTerminalRows: () => 10,
+      },
+    );
+
+    expect(view.render(100).join("\n")).toContain("> [OMP] First");
+    view.handleInput("\x1b[B");
+    const afterDown = view.render(100).join("\n");
+    view.handleInput("\r");
+
+    expect(view.selectedSession).toBe(second);
+    expect(afterDown).toContain("beta");
+    expect(afterDown).toContain("> [OMP] Second");
+    expect(actions).toEqual([{ type: "open", session: second }]);
   });
 });

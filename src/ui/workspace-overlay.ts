@@ -1,17 +1,24 @@
+import type { Theme } from "@oh-my-pi/pi-coding-agent/modes/theme/theme-class";
 import { type Component, matchesKey, truncateToWidth } from "@oh-my-pi/pi-tui";
-import type { CatalogWarning } from "../catalog/workspace-catalog";
 import type { WorkspaceSession } from "../catalog/types";
+import type { CatalogWarning } from "../catalog/workspace-catalog";
 import {
   type AccountsAction,
-  type AccountsViewModel,
   AccountsView,
+  type AccountsViewModel,
 } from "./accounts-view";
 import { type SessionsAction, SessionsView } from "./sessions-view";
 
 export type WorkspaceTab = "sessions" | "accounts";
 
-type WorkspaceSessionAction = Exclude<SessionsAction, { readonly type: "cancel" }>;
-type WorkspaceAccountAction = Exclude<AccountsAction, { readonly type: "cancel" }>;
+type WorkspaceSessionAction = Exclude<
+  SessionsAction,
+  { readonly type: "cancel" }
+>;
+type WorkspaceAccountAction = Exclude<
+  AccountsAction,
+  { readonly type: "cancel" }
+>;
 
 export type WorkspaceOverlayAction =
   | { readonly type: "session"; readonly action: WorkspaceSessionAction }
@@ -32,6 +39,8 @@ export interface WorkspaceOverlayOptions {
   readonly onTabChange?: (tab: WorkspaceTab) => void;
   readonly requestRender?: () => void;
   readonly getTerminalRows?: () => number;
+  readonly currentSessionId?: string;
+  readonly theme?: Pick<Theme, "bold" | "fg">;
 }
 
 const DEFAULT_TERMINAL_ROWS = 24;
@@ -57,27 +66,34 @@ export class WorkspaceOverlay implements Component {
     this.#activeTab = options.initialTab ?? "sessions";
     this.#warnings = options.warnings ?? [];
     this.#recoveries = this.#warnings.filter(
-      warning => warning.recoveryCommand !== undefined || warning.resultPath !== undefined,
+      (warning) =>
+        warning.recoveryCommand !== undefined ||
+        warning.resultPath !== undefined,
     );
     this.#onAction = options.onAction;
     this.#onTabChange = options.onTabChange ?? (() => undefined);
     this.#requestRender = options.requestRender ?? (() => undefined);
     this.#getTerminalRows = options.getTerminalRows;
-    const childRows = () => Math.max(1, terminalRows(this.#getTerminalRows) - this.#headerRows());
+    const childRows = () =>
+      Math.max(1, terminalRows(this.#getTerminalRows) - this.#headerRows());
     this.#sessions = new SessionsView(
       options.sessions,
-      action => {
+      (action) => {
         if (action.type === "cancel") this.#onAction({ type: "cancel" });
         else this.#onAction({ type: "session", action });
       },
       {
         requestRender: this.#requestRender,
         getTerminalRows: childRows,
+        ...(options.currentSessionId === undefined
+          ? {}
+          : { currentSessionId: options.currentSessionId }),
+        ...(options.theme === undefined ? {} : { theme: options.theme }),
       },
     );
     this.#accounts = new AccountsView(
       options.accounts,
-      action => {
+      (action) => {
         if (action.type === "cancel") this.#onAction({ type: "cancel" });
         else this.#onAction({ type: "account", action });
       },
@@ -112,7 +128,8 @@ export class WorkspaceOverlay implements Component {
 
   #dispatchRecovery(kind: "command" | "resultPath"): void {
     const recovery = this.#recoveries[this.#selectedRecoveryIndex];
-    const value = kind === "command" ? recovery?.recoveryCommand : recovery?.resultPath;
+    const value =
+      kind === "command" ? recovery?.recoveryCommand : recovery?.resultPath;
     if (value !== undefined) this.#onAction({ type: "recovery", kind, value });
   }
 
@@ -167,19 +184,28 @@ export class WorkspaceOverlay implements Component {
           width,
         ),
       );
-      const recovery = this.#recoveries[this.#selectedRecoveryIndex]!;
-      const actions = [
-        ...(recovery.recoveryCommand === undefined ? [] : ["C: command"]),
-        ...(recovery.resultPath === undefined ? [] : ["P: path"]),
-      ];
-      header.push(truncateToWidth(actions.join("  "), width));
+      const recovery = this.#recoveries[this.#selectedRecoveryIndex];
+      if (recovery !== undefined) {
+        const actions = [
+          ...(recovery.recoveryCommand === undefined ? [] : ["C: command"]),
+          ...(recovery.resultPath === undefined ? [] : ["P: path"]),
+        ];
+        header.push(truncateToWidth(actions.join("  "), width));
+      }
     }
     for (const warning of this.#warnings) {
-      header.push(truncateToWidth(`Warning (${warning.source}): ${warning.reason}`, width));
+      header.push(
+        truncateToWidth(
+          `Warning (${warning.source}): ${warning.reason}`,
+          width,
+        ),
+      );
     }
     header.push("");
     const child =
-      this.#activeTab === "sessions" ? this.#sessions.render(width) : this.#accounts.render(width);
+      this.#activeTab === "sessions"
+        ? this.#sessions.render(width)
+        : this.#accounts.render(width);
     return [...header, ...child].slice(0, rows);
   }
 }

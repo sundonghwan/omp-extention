@@ -2,18 +2,18 @@ import type {
   ExtensionAPI,
   ExtensionCommandContext,
 } from "@oh-my-pi/pi-coding-agent";
-import type { CatalogScan } from "../catalog/workspace-catalog";
 import {
   OMP_HANDOFF_UNAVAILABLE_REASON,
   verifiedOmpSessionPath,
   type WorkspaceSession,
 } from "../catalog/types";
+import type { CatalogScan } from "../catalog/workspace-catalog";
 import type { OrcaClient } from "../orca/client";
 import type { CapabilityRegistry } from "../runtime/capabilities";
 import {
+  WorkspaceOverlay,
   type WorkspaceOverlayAction,
   type WorkspaceTab,
-  WorkspaceOverlay,
 } from "../ui/workspace-overlay";
 import { prepareWorkspaceAccounts } from "./account";
 import type { SessionsCommandHandlers } from "./sessions";
@@ -33,7 +33,9 @@ export interface OpenWorkspaceDependencies {
   readonly capabilities: CapabilityRegistry;
   readonly catalog:
     | WorkspaceCatalogScanner
-    | ((ctx: ExtensionCommandContext) => WorkspaceCatalogScanner | Promise<WorkspaceCatalogScanner>);
+    | ((
+        ctx: ExtensionCommandContext,
+      ) => WorkspaceCatalogScanner | Promise<WorkspaceCatalogScanner>);
   readonly orca: Pick<OrcaClient, "switchTerminal">;
   readonly sessionHandlers?: SessionsCommandHandlers;
 }
@@ -48,7 +50,10 @@ function hasVerifiedSessionPath(session: WorkspaceSession): boolean {
 }
 
 async function dispatchSessionAction(
-  action: Extract<WorkspaceOverlayAction, { readonly type: "session" }>["action"],
+  action: Extract<
+    WorkspaceOverlayAction,
+    { readonly type: "session" }
+  >["action"],
   ctx: ExtensionCommandContext,
   dependencies: OpenWorkspaceDependencies,
 ): Promise<void> {
@@ -61,7 +66,8 @@ async function dispatchSessionAction(
     }
     await ctx.waitForIdle();
     const result = await ctx.switchSession(path);
-    if (!result.cancelled) ctx.ui.notify(`Switched to ${session.title}`, "info");
+    if (!result.cancelled)
+      ctx.ui.notify(`Switched to ${session.title}`, "info");
     return;
   }
   if (action.type === "adopt") {
@@ -96,7 +102,10 @@ async function dispatchSessionAction(
     }
     return;
   }
-  if (session.adoption.state === "native" || session.adoption.state === "adopted") {
+  if (
+    session.adoption.state === "native" ||
+    session.adoption.state === "adopted"
+  ) {
     if (!hasVerifiedSessionPath(session)) {
       ctx.ui.notify(OMP_HANDOFF_UNAVAILABLE_REASON, "warning");
       return;
@@ -110,7 +119,10 @@ async function dispatchSessionAction(
     return;
   }
   if (session.adoption.state === "unsupported") {
-    ctx.ui.notify(`${session.adoption.code}: ${session.adoption.reason}`, "error");
+    ctx.ui.notify(
+      `${session.adoption.code}: ${session.adoption.reason}`,
+      "error",
+    );
     return;
   }
   ctx.ui.notify(
@@ -124,7 +136,7 @@ export function createOpenWorkspace(
   dependencies: OpenWorkspaceDependencies,
 ): OpenWorkspace {
   let lastTab: WorkspaceTab = "sessions";
-  return async options => {
+  return async (options) => {
     const { ctx } = options;
     dependencies.capabilities.inspectSessionCommand(
       ctx as unknown as Record<string, unknown>,
@@ -143,22 +155,28 @@ export function createOpenWorkspace(
         warnings: [{ source: "sessions", reason: sessionsCapability.reason }],
       };
     }
-    const accounts = prepareWorkspaceAccounts(pi, dependencies.capabilities, ctx);
+    const accounts = prepareWorkspaceAccounts(
+      pi,
+      dependencies.capabilities,
+      ctx,
+    );
     const initialTab = options.initialTab ?? lastTab;
     lastTab = initialTab;
     const action = await ctx.ui.custom<WorkspaceOverlayAction>(
-      (tui, _theme, _keybindings, done) =>
+      (tui, theme, _keybindings, done) =>
         new WorkspaceOverlay({
           sessions: scan.sessions,
           accounts: accounts.model,
           warnings: scan.warnings,
           initialTab,
           onAction: done,
-          onTabChange: tab => {
+          onTabChange: (tab) => {
             lastTab = tab;
           },
           requestRender: () => tui.requestRender(),
           getTerminalRows: () => tui.terminal.rows,
+          currentSessionId: ctx.sessionManager.getSessionId(),
+          theme,
         }),
     );
     if (action.type === "cancel") return;
