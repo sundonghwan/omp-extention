@@ -25,6 +25,38 @@ OMP 자체의 `/sessions`, `/account`, `/workspace` 기능은 Orca가 꺼져 있
 
 ## 설치
 
+### 0. OMP CLI 먼저 설치
+
+`omp: command not found`가 나오면 extension을 연결하기 전에 OMP CLI를 설치해야 한다.
+
+macOS·Linux 공식 installer:
+
+```bash
+curl -fsSL https://omp.sh/install | sh
+```
+
+Homebrew:
+
+```bash
+brew install can1357/tap/omp
+```
+
+Bun:
+
+```bash
+bun install -g @oh-my-pi/pi-coding-agent
+```
+
+설치 후 새 terminal을 열거나 shell command cache를 갱신하고 확인한다.
+
+```bash
+hash -r
+command -v omp
+omp --version
+```
+
+이 extension은 OMP `17.4.x`를 요구한다. `omp --version`이 `omp/17.4.x` 형태로 출력된 뒤 다음 단계로 진행한다.
+
 ### 1. 저장소 clone
 
 ```bash
